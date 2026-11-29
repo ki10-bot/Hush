@@ -354,7 +354,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -1571,7 +1571,10 @@ const scheduleRefresh = debounce(() => {
     state.pendingRefresh = true;
     return;
   }
-  refreshData().catch((error) => console.warn('Hush: Aktualisierung fehlgeschlagen.', error));
+  refreshData().catch((error) => {
+    // An old Hush tab after the extension was reloaded: nothing to report.
+    if (!/context invalidated/i.test(String(error?.message || error))) console.warn('Hush: Aktualisierung fehlgeschlagen.', error);
+  });
 }, 500);
 
 
@@ -2232,7 +2235,7 @@ async function applyPinRequests() {
     if (navigator.locks?.request) await navigator.locks.request('hush-pin-queue', run);
     else await run();
   } catch (error) {
-    console.warn('Hush: Anheften von der Website fehlgeschlagen.', error);
+    if (!/context invalidated/i.test(String(error?.message || error))) console.warn('Hush: Anheften von der Website fehlgeschlagen.', error);
   } finally {
     pinQueueBusy = false;
   }

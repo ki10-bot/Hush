@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.3.0
+# Browser acceptance · Hush 2.3.1
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -90,6 +90,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 
 - [ ] Every http(s) page shows the Hush Dock at the bottom with the same items, icons, colors, radius and blur as on the Hush screen.
 - [ ] Changing the Dock in Hush updates open websites without reloading them.
+- [ ] Reloading or updating the extension while websites are open: the dock disappears quietly from those tabs (it returns after a page reload). Clicking, hovering or switching to such a tab adds no "Extension context invalidated" or "Unsafe attempt to load URL" errors on chrome://extensions. Clear old entries there first, because Chrome keeps errors from earlier versions and shows them with outdated line numbers.
 - [ ] Links focus an existing tab of the same site or open in the current tab; middle-click/Ctrl-click opens a new tab.
 - [ ] Ablage, Darstellung and Widgets open Hush with that app; the note icon opens the player directly on the website.
 - [ ] The gear circle at the top-right appears on hover and offers: never on this website, hide for now (back after reload) and never on any website.

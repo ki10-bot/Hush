@@ -517,6 +517,17 @@ async function openTabHosts() {
 // ---------------------------------------------------------------------------
 // Messages
 
+// The web dock gets Hush's stylesheet through a message instead of loading
+// the file itself: a page whose connection to the extension is gone would
+// otherwise produce "Unsafe attempt to load URL" errors.
+let webDockCss = null;
+function webDockStyles() {
+  webDockCss ||= fetch(chrome.runtime.getURL('styles.css'))
+    .then((response) => response.text())
+    .catch(() => { webDockCss = null; return ''; });
+  return webDockCss.then((css) => ({ ok: true, css }));
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== 'object' || sender.id !== chrome.runtime.id) return false;
   const reply = (promise) => {
@@ -536,6 +547,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return reply(openUrlFromDock(message.url, sender, !!message.newTab));
     case 'hush:open-app':
       return reply(openHushApp(String(message.app || ''), sender));
+    case 'hush:webdock-hello':
+      // Lets the loader confirm the extension is really reachable first.
+      return reply({ ok: true, version: chrome.runtime.getManifest().version });
+    case 'hush:webdock-css':
+      return reply(webDockStyles());
     case 'hush:tab-hosts':
       return reply(openTabHosts());
     case 'hush:pin-url':

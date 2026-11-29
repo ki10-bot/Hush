@@ -97,11 +97,10 @@ const OWN_CSS = `
 
 async function loadStyles() {
   let text = '';
-  try {
-    if (!alive()) return;
-    const response = await fetch(chromeApi.runtime.getURL('styles.css'));
-    text = scopeCss(await response.text());
-  } catch {}
+  // Through the service worker, never as a direct file request (see loader.js).
+  const reply = await send({ type: 'hush:webdock-css' });
+  if (shutDownDone) return;
+  if (typeof reply?.css === 'string') text = scopeCss(reply.css);
   const css = `${text}\n${OWN_CSS}`;
   try {
     const sheet = new CSSStyleSheet();
@@ -317,13 +316,14 @@ function hostKey(url) {
 
 let openHosts = new Set();
 function refreshOpenHosts() {
-  chromeApi.runtime.sendMessage({ type: 'hush:tab-hosts' }).then((result) => {
-    openHosts = new Set(result?.hosts || []);
+  send({ type: 'hush:tab-hosts' }).then((result) => {
+    if (!result) return;
+    openHosts = new Set(result.hosts || []);
     refs.dock?.querySelectorAll('.dock-item').forEach((button) => {
       const item = button._item;
       if (item?.kind === 'link') button.classList.toggle('is-running', openHosts.has(hostKey(item.url)));
     });
-  }).catch(() => {});
+  });
 }
 
 // --- Visibility ------------------------------------------------------------
@@ -508,12 +508,34 @@ function onPageClick(event) {
 }
 
 let shutDownDone = false;
+// Every page-level listener is registered with this signal, so shutting down
+// removes all of them at once.
+const life = new AbortController();
+let storageListener = null;
 function shutDown() {
   if (shutDownDone) return;
   shutDownDone = true;
-  // The extension was reloaded: this copy can't talk to it any more.
-  window.removeEventListener('pointermove', onPointerMove);
-  unmount();
+  // The extension was reloaded or updated: this copy can't talk to it any
+  // more. Remove everything quietly; the next page load brings a fresh copy.
+  life.abort();
+  clearTimeout(hideTimer);
+  clearTimeout(dwellTimer);
+  clearTimeout(exitTimer);
+  try { if (storageListener) chromeApi.storage.onChanged.removeListener(storageListener); } catch {}
+  try { panel?.close?.(); } catch {}
+  try { unmount(); } catch {}
+}
+
+/** Runs an extension API call; a lost connection shuts the dock down quietly. */
+function ext(fn, fallback = null) {
+  if (shutDownDone) return fallback;
+  if (!alive()) { shutDown(); return fallback; }
+  try {
+    return fn();
+  } catch (error) {
+    if (!alive() || /context invalidated/i.test(String(error?.message || error))) shutDown();
+    return fallback;
+  }
 }
 
 // --- Interaction -----------------------------------------------------------
@@ -545,7 +567,12 @@ function bounce(node) {
 }
 
 function send(message) {
-  return chromeApi.runtime.sendMessage(message).catch(() => null);
+  // sendMessage throws synchronously (not as a rejected promise) once the
+  // extension was reloaded, so it has to go through ext().
+  return ext(() => chromeApi.runtime.sendMessage(message).catch((error) => {
+    if (/context invalidated/i.test(String(error?.message || error))) shutDown();
+    return null;
+  }), Promise.resolve(null));
 }
 
 function activate(button, event) {
@@ -594,7 +621,7 @@ function closeMenu() {
 
 async function savePrefs(next) {
   prefs = sanitizeWebDockPrefs(next);
-  await chromeApi.storage.local.set({ [WEB_DOCK_PREFS_KEY]: prefs });
+  await ext(() => chromeApi.storage.local.set({ [WEB_DOCK_PREFS_KEY]: prefs }).catch(() => {}));
 }
 
 function openMenu() {
@@ -747,11 +774,13 @@ function watchPlayer() {
 
 async function start() {
   if (window.top !== window || !/^https?:$/.test(location.protocol)) return;
-  const stored = await chromeApi.storage.local.get([WEB_DOCK_SNAPSHOT_KEY, WEB_DOCK_PREFS_KEY]);
+  const stored = await ext(() => chromeApi.storage.local.get([WEB_DOCK_SNAPSHOT_KEY, WEB_DOCK_PREFS_KEY]).catch(() => null));
+  if (!stored || shutDownDone) return;
   if (stored[WEB_DOCK_SNAPSHOT_KEY]?.groups) snapshot = stored[WEB_DOCK_SNAPSHOT_KEY];
   prefs = sanitizeWebDockPrefs(stored[WEB_DOCK_PREFS_KEY]);
-  chromeApi.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local') return;
+  storageListener = (changes, area) => {
+    if (area !== 'local' || shutDownDone) return;
+    if (!alive()) { shutDown(); return; }
     if (changes[WEB_DOCK_PREFS_KEY]) {
       prefs = sanitizeWebDockPrefs(changes[WEB_DOCK_PREFS_KEY].newValue);
       syncVisibility();
@@ -762,25 +791,31 @@ async function start() {
       render();
       panel?.relocalize();
     }
-  });
+  };
+  ext(() => chromeApi.storage.onChanged.addListener(storageListener));
   watchPlayer();
   syncVisibility();
   refreshOpenHosts();
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
+  // All page listeners check the connection first and are removed together
+  // on shutdown.
+  const on = (target, type, fn, options = {}) => target.addEventListener(type, (event) => {
+    if (shutDownDone) return;
     if (!alive()) { shutDown(); return; }
-    refreshOpenHosts();
-  });
-  document.addEventListener('fullscreenchange', () => refs.root?.classList.toggle('is-fullscreen', !!document.fullscreenElement));
-  window.addEventListener('pointermove', onPointerMove, { passive: true });
-  window.addEventListener('resize', () => panel?.reposition());
-  document.addEventListener('mouseout', (event) => { if (!event.relatedTarget) onPageLeave(event); });
-  window.addEventListener('blur', () => onPageLeave(null));
-  document.addEventListener('pointerdown', (event) => {
+    fn(event);
+  }, { ...options, signal: life.signal });
+  on(document, 'visibilitychange', () => { if (!document.hidden) refreshOpenHosts(); });
+  on(document, 'fullscreenchange', () => refs.root?.classList.toggle('is-fullscreen', !!document.fullscreenElement));
+  on(window, 'pointermove', onPointerMove, { passive: true });
+  on(window, 'resize', () => panel?.reposition());
+  on(document, 'mouseout', (event) => { if (!event.relatedTarget) onPageLeave(event); });
+  on(window, 'blur', () => onPageLeave(null));
+  on(document, 'pointerdown', (event) => {
     if (host && event.composedPath().includes(host)) return;
     onPageClick(event);
     if (refs.menu?.classList.contains('is-open')) closeMenu();
-  }, true);
+  }, { capture: true });
+  // Back/forward cache: a page restored after an extension reload is orphaned.
+  on(window, 'pageshow', () => {});
 }
 
 if (globalThis.chrome?.runtime?.id) start().catch(() => {});
