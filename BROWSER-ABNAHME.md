@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.4.1
+# Browser acceptance · Hush 2.4.2
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -28,6 +28,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] The Dock stays visible while the pointer is on or just around it and hides after a short delay.
 - [ ] Colorful favicons (YouTube, Netflix) keep their colors whether or not the site is open in a tab.
 - [ ] Dark, colorless favicons (e.g. GitHub) are lightened consistently on dark backgrounds.
+- [ ] Settings → Dock → Transparenz: higher means more see-through (0 % opaque, 95 % almost clear), on the Hush screen and on websites alike, in every Dock style including Windows 10/11. An old setting at "maximum" opens as 95 % transparency; the untouched default looks the same as before. For a clearly readable page behind the Dock, lower Unschärfe as well.
 - [ ] The Dock has no Widgets button and no separator lines; the magnification flows smoothly across all icons (bottom, top, left and right Dock).
 - [ ] The pin icon reads as a clear pushpin: outline when not pinned, filled head when pinned, slight tilt on hover.
 

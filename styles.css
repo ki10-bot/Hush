@@ -2515,11 +2515,11 @@ body.reduced-motion .wallpaper--next { transition-duration: .2s; }
 :root[data-dock-style="win10"][data-dock-side="bottom"] .dock,
 :root[data-dock-style="win11"][data-dock-side="bottom"] .dock,
 :root[data-dock-style="win10"][data-dock-side="top"] .dock,
-:root[data-dock-style="win11"][data-dock-side="top"] .dock { width: 100% !important; max-width: none !important; height: auto !important; flex-direction: row !important; border-radius: 0 !important; padding: 8px 18px !important; gap: 8px !important; background: rgba(var(--dock-rgb), .94) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important; }
+:root[data-dock-style="win11"][data-dock-side="top"] .dock { width: 100% !important; max-width: none !important; height: auto !important; flex-direction: row !important; border-radius: 0 !important; padding: 8px 18px !important; gap: 8px !important; background: rgba(var(--dock-rgb), var(--dock-alpha)) !important; backdrop-filter: blur(var(--dock-blur)) saturate(135%) !important; -webkit-backdrop-filter: blur(var(--dock-blur)) saturate(135%) !important; box-shadow: none !important; }
 :root[data-dock-style="win10"][data-dock-side="left"] .dock,
 :root[data-dock-style="win11"][data-dock-side="left"] .dock,
 :root[data-dock-style="win10"][data-dock-side="right"] .dock,
-:root[data-dock-style="win11"][data-dock-side="right"] .dock { width: auto !important; max-width: none !important; height: 100% !important; flex-direction: column !important; border-radius: 0 !important; padding: 18px 8px !important; gap: 8px !important; background: rgba(var(--dock-rgb), .94) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important; }
+:root[data-dock-style="win11"][data-dock-side="right"] .dock { width: auto !important; max-width: none !important; height: 100% !important; flex-direction: column !important; border-radius: 0 !important; padding: 18px 8px !important; gap: 8px !important; background: rgba(var(--dock-rgb), var(--dock-alpha)) !important; backdrop-filter: blur(var(--dock-blur)) saturate(135%) !important; -webkit-backdrop-filter: blur(var(--dock-blur)) saturate(135%) !important; box-shadow: none !important; }
 :root[data-dock-style="win11"][data-dock-side="bottom"] .dock,
 :root[data-dock-style="win11"][data-dock-side="top"] .dock,
 :root[data-dock-style="win11"][data-dock-side="left"] .dock,

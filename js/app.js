@@ -71,7 +71,7 @@ const DEFAULT_SETTINGS = {
   dockAutoHide: false,
   dockStyle: 'island',
   dockAlign: 'center',
-  dockAlpha: 62,
+  dockTransparency: 38,
   dockBlur: 18,
   dockRadius: 22,
   searchShortcut: DEFAULT_SEARCH_SHORTCUT,
@@ -356,7 +356,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.2';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -1123,7 +1123,7 @@ function sanitizeSettings(raw = {}) {
     dockAutoHide: raw.dockAutoHide === true,
     dockStyle: DOCK_STYLES.includes(legacyDockStyle) ? legacyDockStyle : 'island',
     dockAlign: DOCK_ALIGNS.includes(raw.dockAlign) ? raw.dockAlign : 'center',
-    dockAlpha: Math.round(clamp(numberOr(raw.dockAlpha, 62), 20, 95)),
+    dockTransparency: dockTransparencyFrom(raw),
     dockBlur: Math.round(clamp(numberOr(raw.dockBlur, 18), 0, 40)),
     dockRadius: Math.round(clamp(numberOr(raw.dockRadius, 22), 0, 34)),
     searchShortcut: sanitizeSearchShortcut(raw.searchShortcut),
@@ -1293,8 +1293,8 @@ function syncSettingsUI() {
   refs.setDockStyle.value = state.settings.dockStyle;
   refs.setDockSide.value = state.settings.dockSide;
   refs.setDockAlign.value = state.settings.dockAlign;
-  refs.setDockAlpha.value = String(state.settings.dockAlpha);
-  refs.setDockAlphaValue.textContent = `${state.settings.dockAlpha} %`;
+  refs.setDockTransparency.value = String(state.settings.dockTransparency);
+  refs.setDockTransparencyValue.textContent = `${state.settings.dockTransparency} %`;
   refs.setDockBlur.value = String(state.settings.dockBlur);
   refs.setDockBlurValue.textContent = `${state.settings.dockBlur} px`;
   refs.setDockRadius.value = String(state.settings.dockRadius);
@@ -1337,6 +1337,23 @@ function applyFont() {
   else document.getElementById('hushCustomFont')?.remove();
 }
 
+// The Dock slider is labelled "Transparenz": higher means more see-through.
+// Up to 2.4.1 it stored the opposite (dockAlpha = opacity 20–95 %), so moving
+// it to "maximum" made the Dock almost opaque. Old values are carried over
+// by what the slider showed: the untouched default keeps its look (62 % →
+// 38 % transparency), any other position is taken as the wanted transparency.
+const DOCK_TRANSPARENCY_MAX = 95;
+function dockTransparencyFrom(raw) {
+  if (Number.isFinite(Number(raw?.dockTransparency))) {
+    return Math.round(clamp(Number(raw.dockTransparency), 0, DOCK_TRANSPARENCY_MAX));
+  }
+  if (Number.isFinite(Number(raw?.dockAlpha))) {
+    const old = Math.round(Number(raw.dockAlpha));
+    return old === 62 ? 38 : Math.round(clamp(old, 0, DOCK_TRANSPARENCY_MAX));
+  }
+  return 38;
+}
+
 function applyLayout() {
   const root = document.documentElement;
   const side = effectiveDockSide();
@@ -1352,7 +1369,7 @@ function applyLayout() {
   root.style.setProperty('--clock-color', state.settings.clockColor);
   const [r, g, b] = hexToRgb(state.settings.dockColor);
   root.style.setProperty('--dock-rgb', `${r}, ${g}, ${b}`);
-  root.style.setProperty('--dock-alpha', (state.settings.dockAlpha / 100).toFixed(2));
+  root.style.setProperty('--dock-alpha', ((100 - state.settings.dockTransparency) / 100).toFixed(2));
   root.style.setProperty('--dock-blur', `${state.settings.dockBlur}px`);
   root.style.setProperty('--dock-radius', `${state.settings.dockRadius}px`);
   document.body.classList.toggle('dock-autohide', state.settings.dockAutoHide);
@@ -5475,8 +5492,8 @@ function cacheRefs() {
     setDockAutoHide: $('#setDockAutoHide'),
     setDockStyle: $('#setDockStyle'),
     setDockAlign: $('#setDockAlign'),
-    setDockAlpha: $('#setDockAlpha'),
-    setDockAlphaValue: $('#setDockAlphaValue'),
+    setDockTransparency: $('#setDockTransparency'),
+    setDockTransparencyValue: $('#setDockTransparencyValue'),
     setDockBlur: $('#setDockBlur'),
     setDockBlurValue: $('#setDockBlurValue'),
     setDockRadius: $('#setDockRadius'),
@@ -5744,9 +5761,9 @@ function bindEvents() {
   refs.chooseWallpaperPack.addEventListener('click', () => refs.wallpaperPackInput.click());
   refs.clearWallpaperPack.addEventListener('click', () => clearWallpaperPack());
   refs.wallpaperPackInput.addEventListener('change', (event) => handleWallpaperPackFiles(event.target.files));
-  refs.setDockAlpha.addEventListener('input', (event) => {
-    refs.setDockAlphaValue.textContent = `${event.target.value} %`;
-    updateSettings({ dockAlpha: Number(event.target.value) });
+  refs.setDockTransparency.addEventListener('input', (event) => {
+    refs.setDockTransparencyValue.textContent = `${event.target.value} %`;
+    updateSettings({ dockTransparency: Number(event.target.value) });
   });
   refs.setDockBlur.addEventListener('input', (event) => {
     refs.setDockBlurValue.textContent = `${event.target.value} px`;
