@@ -528,8 +528,27 @@ function webDockStyles() {
   return webDockCss.then((css) => ({ ok: true, css }));
 }
 
+// Music overlay on websites: visible tabs that show it connect a port and
+// receive the measurements of the playing music (from audio-bridge.js).
+const audioPorts = new Set();
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'hush-audio' || port.sender?.id !== chrome.runtime.id) return;
+  audioPorts.add(port);
+  port.onDisconnect.addListener(() => audioPorts.delete(port));
+});
+function relayAudioFrame(frame) {
+  if (!audioPorts.size || !frame || typeof frame !== 'object') return;
+  audioPorts.forEach((port) => {
+    try { port.postMessage(frame); } catch { audioPorts.delete(port); }
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== 'object' || sender.id !== chrome.runtime.id) return false;
+  if (message.type === 'hush-audio:frame') {
+    relayAudioFrame(message.frame);
+    return false;
+  }
   const reply = (promise) => {
     Promise.resolve(promise)
       .then((result) => sendResponse(result || { ok: true }))

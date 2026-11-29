@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.3.1
+# Browser acceptance · Hush 2.4.0
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -28,10 +28,16 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] The Dock stays visible while the pointer is on or just around it and hides after a short delay.
 - [ ] Colorful favicons (YouTube, Netflix) keep their colors whether or not the site is open in a tab.
 - [ ] Dark, colorless favicons (e.g. GitHub) are lightened consistently on dark backgrounds.
+- [ ] The Dock has no Widgets button and no separator lines; the magnification flows smoothly across all icons (bottom, top, left and right Dock).
+- [ ] The pin icon reads as a clear pushpin: outline when not pinned, filled head when pinned, slight tilt on hover.
 
 ## Widgets and Backup
 
-- [ ] Exactly five widget types are offered: notes, tasks, timer, calendar and world clock.
+- [ ] Exactly six widget types are offered: music, notes, tasks, timer, calendar and world clock (Settings → Widgets).
+- [ ] Music widget: title, artist, record with the cover, heart, repeat, favourites list, volume, seek bar with times, previous/play/next. The record only turns while music plays and stands still when paused; seeking moves it.
+- [ ] Music widget: play without music opens the player; volume button mutes/unmutes, scrolling on it changes the volume; the three dots open the player panel.
+- [ ] Music widget: the heart saves the track; the list shows favourites, plays them on click and removes them with ×; favourites survive a reload and the JSON backup.
+- [ ] Music widget looks right in dark, light and colour themes and can be dragged on its surface and resized (not smaller than 380 × 180).
 - [ ] No Battery, Quick links or Counter widget remains in the UI, search, commands, backup or CSS.
 - [ ] Widgets start empty, can be dragged and resized, and persist after reload.
 - [ ] JSON backup export and restore keep settings, shortcuts, Dock pins, widgets and Spaces.
@@ -85,6 +91,10 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] YouTube or SoundCloud embeds on normal websites are not touched (DevTools → no `hush-audio` events there).
 - [ ] The tempo button still shows the BPM (looked up automatically or by tapping) – for display only.
 - [ ] Effect colours come from the cover/thumbnail of the playing track and blend over ~1.4 s when the track changes; grey covers give calm neutral colours.
+- [ ] Player panel → Sensitivity (25–250 %): higher makes quiet music more visible, lower calms it; silence stays completely still at any setting.
+- [ ] Player panel → "On other websites": while music plays, the effect appears semi-transparently over every website; the opacity slider (10–90 %) changes it live; all clicks, scrolling and text selection on the page keep working.
+- [ ] The website overlay disappears when music pauses, the effect is "Aus", the tab is in the background or the switch is off; it costs nothing on websites while hidden.
+- [ ] chrome://extensions shows no "ScriptProcessorNode is deprecated" warning and no "Extension context invalidated" error after reloading the extension with open tabs (clear old entries first).
 
 ## Dock on websites
 
@@ -92,7 +102,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Changing the Dock in Hush updates open websites without reloading them.
 - [ ] Reloading or updating the extension while websites are open: the dock disappears quietly from those tabs (it returns after a page reload). Clicking, hovering or switching to such a tab adds no "Extension context invalidated" or "Unsafe attempt to load URL" errors on chrome://extensions. Clear old entries there first, because Chrome keeps errors from earlier versions and shows them with outdated line numbers.
 - [ ] Links focus an existing tab of the same site or open in the current tab; middle-click/Ctrl-click opens a new tab.
-- [ ] Ablage, Darstellung and Widgets open Hush with that app; the note icon opens the player directly on the website.
+- [ ] Ablage and Darstellung open Hush with that app; the note icon opens the player directly on the website.
 - [ ] The gear circle at the top-right appears on hover and offers: never on this website, hide for now (back after reload) and never on any website.
 - [ ] Hidden websites are listed in Settings → Dock auf Websites and can be restored there; the main switch re-enables the dock everywhere.
 - [ ] Fullscreen video hides the dock; page styles never leak into the dock and vice versa.
@@ -121,4 +131,4 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 
 ## Environment note
 
-No real Chromium browser binary is available in this workspace. The automated results cover static, jsdom and HTTP checks; the boxes above remain the manual acceptance record.
+The full Hush page cannot run in this workspace's headless Chromium (software rendering stalls), so the automated results cover static, jsdom and HTTP checks. The music widget itself was rendered with Chromium 131 from the real markup and styles.css (dark, light, empty, favourites). The boxes above remain the manual acceptance record.

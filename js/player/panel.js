@@ -52,11 +52,12 @@ function button(className, icon, label) {
  * @param {object} options.client         A player client (see client.js).
  * @param {(s: string) => string} options.t  Translator.
  * @param {object} [options.effects]      { modes: [{id,label}], get(): string, set(id) } – Hush only.
+ * @param {object} [options.fx]           Shared effect settings (see fx.js): sensitivity, overlay, opacity.
  * @param {() => DOMRect|null} [options.anchor] Returns the dock icon's rect.
  * @param {() => string} [options.side]   Dock side: bottom, top, left or right.
  */
 export function createPlayerPanel(options) {
-  const { mount, client, effects = null } = options;
+  const { mount, client, effects = null, fx = null } = options;
   const t = options.t || ((s) => s);
   const tapper = createTapTempo();
   let open = false;
@@ -102,6 +103,22 @@ export function createPlayerPanel(options) {
       <div class="hush-player__effects-row" role="radiogroup"></div>
       <button class="hush-player__tempo" type="button"></button>
     </div>
+    <div class="hush-player__fx" hidden>
+      <label class="hush-player__fx-row">
+        <span class="hush-player__fx-label" data-text="Empfindlichkeit"></span>
+        <input class="hush-player__fx-range" data-fx="sensitivity" type="range" min="25" max="250" step="5">
+        <output class="hush-player__fx-value" data-fx-out="sensitivity"></output>
+      </label>
+      <div class="hush-player__fx-row">
+        <span class="hush-player__fx-label" data-text="Auf anderen Websites"></span>
+        <button class="hush-player__switch" type="button" role="switch" data-fx="overlay"><i></i></button>
+      </div>
+      <label class="hush-player__fx-row" data-fx-row="opacity">
+        <span class="hush-player__fx-label" data-text="Deckkraft dort"></span>
+        <input class="hush-player__fx-range" data-fx="overlayOpacity" type="range" min="10" max="90" step="5">
+        <output class="hush-player__fx-value" data-fx-out="overlayOpacity"></output>
+      </label>
+    </div>
     <p class="hush-player__hint" aria-live="polite"></p>`;
 
   const $ = (selector) => root.querySelector(selector);
@@ -121,8 +138,48 @@ export function createPlayerPanel(options) {
     effects: $('.hush-player__effects'),
     effectsRow: $('.hush-player__effects-row'),
     tempo: $('.hush-player__tempo'),
-    hint: $('.hush-player__hint')
+    hint: $('.hush-player__hint'),
+    fx: $('.hush-player__fx'),
+    sensitivity: $('[data-fx="sensitivity"]'),
+    sensitivityOut: $('[data-fx-out="sensitivity"]'),
+    overlay: $('[data-fx="overlay"]'),
+    opacityRow: $('[data-fx-row="opacity"]'),
+    opacity: $('[data-fx="overlayOpacity"]'),
+    opacityOut: $('[data-fx-out="overlayOpacity"]')
   };
+
+  // Effect settings: how strongly the effects respond to the music, and the
+  // optional see-through overlay on other websites (clicks pass through it).
+  function syncFx() {
+    if (!fx) return;
+    const value = fx.get();
+    const active = root.getRootNode().activeElement;
+    if (active !== refs.sensitivity) refs.sensitivity.value = String(Math.round(value.sensitivity * 100));
+    if (active !== refs.opacity) refs.opacity.value = String(Math.round(value.overlayOpacity * 100));
+    refs.sensitivityOut.textContent = `${Math.round(Number(refs.sensitivity.value))} %`;
+    refs.opacityOut.textContent = `${Math.round(Number(refs.opacity.value))} %`;
+    refs.overlay.setAttribute('aria-checked', value.overlay ? 'true' : 'false');
+    refs.overlay.classList.toggle('is-on', value.overlay);
+    refs.opacityRow.classList.toggle('is-disabled', !value.overlay);
+    refs.opacity.disabled = !value.overlay;
+  }
+  if (fx) {
+    refs.fx.hidden = false;
+    refs.sensitivity.addEventListener('input', () => {
+      refs.sensitivityOut.textContent = `${refs.sensitivity.value} %`;
+      fx.set({ sensitivity: Number(refs.sensitivity.value) / 100 });
+    });
+    refs.opacity.addEventListener('input', () => {
+      refs.opacityOut.textContent = `${refs.opacity.value} %`;
+      fx.set({ overlayOpacity: Number(refs.opacity.value) / 100 });
+    });
+    refs.overlay.addEventListener('click', () => {
+      fx.set({ overlay: !fx.get().overlay }).then(syncFx);
+      syncFx();
+    });
+    fx.subscribe(syncFx);
+    fx.ready?.then?.(syncFx);
+  }
 
   const loopBtn = button('hush-player__btn hush-player__btn--loop', 'loop', 'Wiederholen');
   const prevBtn = button('hush-player__btn', 'prev', 'Zurück');
@@ -313,6 +370,12 @@ export function createPlayerPanel(options) {
     refs.seek.setAttribute('aria-label', t('Position'));
     refs.volume.setAttribute('aria-label', t('Lautstärke'));
     refs.effectsRow.setAttribute('aria-label', t('Visuelle Effekte'));
+    root.querySelectorAll('[data-text]').forEach((node) => { node.textContent = t(node.dataset.text); });
+    refs.sensitivity.setAttribute('aria-label', t('Empfindlichkeit'));
+    refs.sensitivity.title = t('Wie stark die Effekte auf die Musik reagieren – höher macht leise Musik sichtbarer');
+    refs.overlay.setAttribute('aria-label', t('Effekt auf anderen Websites zeigen'));
+    refs.overlay.title = t('Durchsichtig über jeder Website – Klicks gehen hindurch');
+    refs.opacity.setAttribute('aria-label', t('Deckkraft auf anderen Websites'));
   }
 
   function render() {
@@ -360,6 +423,7 @@ export function createPlayerPanel(options) {
     renderProgress();
     renderTempo();
     syncEffects();
+    syncFx();
 
     let message = hint;
     if (!message && view.error && ERROR_TEXT[view.error]) message = t(ERROR_TEXT[view.error]);

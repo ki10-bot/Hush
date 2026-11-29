@@ -117,15 +117,6 @@
     analyser.maxDecibels = -10;
     freq = new Float32Array(analyser.frequencyBinCount);
     time = new Float32Array(analyser.fftSize);
-    // The analysis is clocked by the audio thread (every 1024 samples, about
-    // 21 ms) because timers in the hidden player page may be throttled. The
-    // processor writes nothing, so it adds no sound.
-    if (ctx.createScriptProcessor) {
-      clock = ctx.createScriptProcessor(1024, 1, 1);
-      clock.onaudioprocess = () => { if (running) analyse(); };
-      analyser.connect(clock);
-      clock.connect(ctx.destination);
-    }
     ctx.addEventListener('statechange', () => {
       // A suspended context would mute the connected player: wake it up.
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
@@ -153,11 +144,38 @@
     start();
   }
 
+  // A plain timer clocks the analysis (pages that play sound aren't
+  // throttled by Chrome). Only if it turns out to be throttled anyway does
+  // the audio thread take over as the clock (the old ScriptProcessorNode,
+  // which writes nothing and so adds no sound).
+  let lastTick = 0;
+  let slowTicks = 0;
+  function tickByTimer() {
+    const now = performance.now();
+    if (lastTick && now - lastTick > 150) slowTicks += 1;
+    else slowTicks = 0;
+    lastTick = now;
+    if (slowTicks >= 3 && !clock) useAudioClock();
+    analyse();
+  }
+
+  function useAudioClock() {
+    if (!ctx?.createScriptProcessor) return;
+    clearInterval(timer);
+    timer = 0;
+    clock = ctx.createScriptProcessor(1024, 1, 1);
+    clock.onaudioprocess = () => { if (running) analyse(); };
+    analyser.connect(clock);
+    clock.connect(ctx.destination);
+  }
+
   function start() {
     if (running) return;
     running = true;
     silentTicks = 0;
-    if (!clock) timer = setInterval(analyse, 24);
+    lastTick = 0;
+    slowTicks = 0;
+    if (!clock) timer = setInterval(tickByTimer, 24);
   }
 
   function stop() {

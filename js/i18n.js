@@ -474,7 +474,26 @@ const M = {
   'Vorerst ausblenden': { en: 'Hide for now', ru: 'Пока скрыть' },
   'Erscheint beim nächsten Neuladen wieder': { en: 'Comes back on the next reload', ru: 'Появится снова после перезагрузки' },
   'Auf keiner Website anzeigen': { en: 'Don’t show on any website', ru: 'Не показывать ни на одном сайте' },
-  'Nur noch auf dem Hush-Startbildschirm': { en: 'Only on the Hush start screen', ru: 'Только на стартовом экране Hush' }
+  'Nur noch auf dem Hush-Startbildschirm': { en: 'Only on the Hush start screen', ru: 'Только на стартовом экране Hush' },
+  'Empfindlichkeit': { en: 'Sensitivity', ru: 'Чувствительность' },
+  'Wie stark die Effekte auf die Musik reagieren – höher macht leise Musik sichtbarer': { en: 'How strongly the effects react to the music – higher makes quiet music more visible', ru: 'Насколько сильно эффекты реагируют на музыку – выше делает тихую музыку заметнее' },
+  'Auf anderen Websites': { en: 'On other websites', ru: 'На других сайтах' },
+  'Effekt auf anderen Websites zeigen': { en: 'Show the effect on other websites', ru: 'Показывать эффект на других сайтах' },
+  'Durchsichtig über jeder Website – Klicks gehen hindurch': { en: 'See-through over every website – clicks pass through', ru: 'Полупрозрачно поверх любого сайта – клики проходят насквозь' },
+  'Deckkraft dort': { en: 'Opacity there', ru: 'Непрозрачность там' },
+  'Deckkraft auf anderen Websites': { en: 'Opacity on other websites', ru: 'Непрозрачность на других сайтах' },
+  'Player ist aus': { en: 'Player is off', ru: 'Плеер выключен' },
+  'Tippe auf Play, um ihn einzuschalten': { en: 'Tap play to turn it on', ru: 'Нажмите «Play», чтобы включить его' },
+  'Keine Musik': { en: 'No music', ru: 'Нет музыки' },
+  'Tippe auf Play und füge einen Link ein': { en: 'Tap play and paste a link', ru: 'Нажмите «Play» и вставьте ссылку' },
+  'Zu Favoriten': { en: 'Add to favorites', ru: 'В избранное' },
+  'Aus Favoriten entfernen': { en: 'Remove from favorites', ru: 'Удалить из избранного' },
+  'Klicken: Ton aus/an · Scrollen: lauter/leiser': { en: 'Click: mute/unmute · Scroll: louder/quieter', ru: 'Клик: звук выкл./вкл. · Прокрутка: громче/тише' },
+  'Noch keine Favoriten – tippe beim Hören auf das Herz.': { en: 'No favorites yet – tap the heart while listening.', ru: 'Пока нет избранного – нажмите на сердечко во время прослушивания.' },
+  'Musik, Notizen, Aufgaben, Timer, Kalender und Weltuhren auf dem Desktop': { en: 'Music, notes, tasks, timers, calendar and world clocks on the desktop', ru: 'Музыка, заметки, задачи, таймеры, календарь и мировое время на рабочем столе' },
+  'Musik, Notiz, Aufgaben, Timer, Kalender und Weltuhr': { en: 'Music, note, tasks, timer, calendar and world clock', ru: 'Музыка, заметка, задачи, таймер, календарь и мировое время' },
+  'Musik hinzufügen': { en: 'Add music', ru: 'Добавить музыку' },
+  'Sechs Widget-Typen verwalten': { en: 'Manage six widget types', ru: 'Управлять шестью типами виджетов' }
 
 };
 

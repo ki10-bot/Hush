@@ -14,6 +14,8 @@ import { createPlayerClient, playerView } from './player/client.js';
 import { createPlayerPanel } from './player/panel.js';
 import { createMusicVisuals, VISUAL_MODES } from './player/visuals.js';
 import { createAudioFeed } from './player/audio-feed.js';
+import { createFxStore } from './player/fx.js';
+import { createMusicWidgets, musicWidgetMarkup, sanitizeMusicWidgetData, MUSIC_WIDGET_SIZE } from './player/widget.js';
 import { publishWebDock, readWebDockPrefs, writeWebDockPrefs, onWebDockPrefsChange } from './webdock/bridge.js';
 
 const GRID_MARGIN_X = 34;
@@ -354,20 +356,24 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.4.0';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
 
-const WIDGET_TYPES = Object.freeze(['note', 'tasks', 'timer', 'calendar', 'worldclock']);
+const WIDGET_TYPES = Object.freeze(['music', 'note', 'tasks', 'timer', 'calendar', 'worldclock']);
 const WIDGET_ICONS = Object.freeze({
-  note: 'copy', tasks: 'check', timer: 'clock', calendar: 'grid', worldclock: 'clock'
+  music: 'player', note: 'copy', tasks: 'check', timer: 'clock', calendar: 'grid', worldclock: 'clock'
 });
 const WIDGET_MIN_W = 190;
 const WIDGET_MIN_H = 132;
 const WIDGET_MAX_W = 520;
 const WIDGET_MAX_H = 460;
+const WIDGET_MIN_SIZES = Object.freeze({ music: { w: 380, h: 180 } });
+const widgetMinW = (type) => WIDGET_MIN_SIZES[type]?.w || WIDGET_MIN_W;
+const widgetMinH = (type) => WIDGET_MIN_SIZES[type]?.h || WIDGET_MIN_H;
 const WIDGET_DEFAULT_SIZES = Object.freeze({
+  music: MUSIC_WIDGET_SIZE,
   note: { w: 260, h: 190 },
   tasks: { w: 280, h: 220 },
   timer: { w: 260, h: 190 },
@@ -1953,30 +1959,22 @@ function appendDockItem(item, source, pinned, draggable, size) {
   return button;
 }
 
-function dockSeparator() {
-  refs.dock.append(el('div', 'dock-separator'));
-}
-
 function renderDock() {
   if (!refs.dock) return;
   hideDockTooltip();
   refs.dock.innerHTML = '';
 
   const recents = state.recents.slice(0, state.settings.recents);
-  const total = (state.settings.playerEnabled ? 4 : 3) + state.pinned.length + recents.length;
+  const total = (state.settings.playerEnabled ? 3 : 2) + state.pinned.length + recents.length;
   const size = total > 15 ? 34 : total > 12 ? 38 : total > 9 ? 42 : 46;
   refs.dock.style.setProperty('--dock-icon', `${size}px`);
 
+  // No separator lines: with even spacing the magnification flows across
+  // the whole dock without stalling at a divider.
   appendDockItem(BUILTIN_ITEMS['app:finder'], 'dock-app', false, false, size);
-  if (state.pinned.length || recents.length) dockSeparator();
-
   state.pinned.forEach((item) => appendDockItem(item, 'dock-pinned', true, true, size));
-  if (state.pinned.length && recents.length) dockSeparator();
-
   recents.forEach((item) => appendDockItem(item, 'dock-recent', false, true, size));
-  dockSeparator();
   appendDockItem(BUILTIN_ITEMS['app:settings'], 'dock-app', false, false, size);
-  appendDockItem(BUILTIN_ITEMS['app:widgets'], 'dock-app', false, false, size);
   if (state.settings.playerEnabled) appendDockItem(BUILTIN_ITEMS['app:player'], 'dock-app', false, false, size);
   syncPlayerDockItem();
   scheduleWebDockPublish();
@@ -2002,15 +2000,20 @@ function lookupItem(source, id) {
 
 let dockRaf = 0;
 let dockPointerX = 0;
+let dockPointerY = 0;
 
-function updateDockMagnification(x) {
+function updateDockMagnification(x, y = 0) {
   if (!state.settings.magnify) return;
   const baseSize = parseFloat(getComputedStyle(refs.dock).getPropertyValue('--dock-icon')) || 46;
+  // A dock on the left or right runs top to bottom: measure along y there.
+  const side = document.documentElement.dataset.dockSide || state.settings.dockSide || 'bottom';
+  const vertical = side === 'left' || side === 'right';
   $$('.dock-item', refs.dock).forEach((button) => {
     const rect = button.getBoundingClientRect();
-    const center = rect.left + rect.width / 2;
-    const distance = Math.abs(x - center);
-    
+    const distance = vertical
+      ? Math.abs(y - (rect.top + rect.height / 2))
+      : Math.abs(x - (rect.left + rect.width / 2));
+
     const influence = Math.exp(-Math.pow(distance / 92, 2));
     const scale = 1 + influence * 0.16;
     const lift = -6 * influence;
@@ -2079,11 +2082,17 @@ function syncPlayerDockItem() {
 function setupPlayer() {
   player.client = createPlayerClient();
   player.view = playerView(player.client.snapshot());
+  player.feed = createAudioFeed();
+  player.fx = createFxStore();
+  player.fx.subscribe((fx) => {
+    player.visuals?.setSensitivity(fx.sensitivity);
+    syncMusicWidgets();
+  });
   const canvas = $('#musicCanvas');
   if (canvas) {
     player.visuals = createMusicVisuals({
       canvas,
-      feed: createAudioFeed(),
+      feed: player.feed,
       origin() {
         const rect = playerDockButton()?.getBoundingClientRect();
         if (!rect || !rect.width) return null;
@@ -2104,6 +2113,7 @@ function setupPlayer() {
     mount: document.body,
     client: player.client,
     t,
+    fx: player.fx,
     effects: {
       modes: PLAYER_EFFECTS,
       get: () => state.settings.playerVisuals,
@@ -2124,24 +2134,32 @@ function setupPlayer() {
       syncPlayerDockItem();
       player.visuals?.update(view);
       syncPlayerSettingsUI();
+      syncMusicWidgets();
     }
   });
   player.client.ready.then(() => {
     player.view = playerView(player.client.snapshot());
     syncPlayerDockItem();
     player.visuals?.update(player.view);
+    syncMusicWidgets();
   });
   syncMusicVisuals();
   window.addEventListener('resize', () => player.panel?.reposition());
   document.addEventListener('hush:localechange', () => {
     player.panel?.relocalize();
     syncPlayerDockItem();
+    syncMusicWidgets();
   });
 }
 
 function syncMusicVisuals() {
+  // The overlay on other websites shows the same effect as Hush.
+  if (player.fx && player.fx.get().mode !== state.settings.playerVisuals) {
+    player.fx.ready.then(() => player.fx.set({ mode: state.settings.playerVisuals }));
+  }
   if (!player.visuals) return;
   player.visuals.setReducedMotion(!state.settings.animations || prefersReducedMotion());
+  player.visuals.setSensitivity(player.fx?.get().sensitivity ?? 1);
   player.visuals.setMode(state.settings.playerVisuals);
   player.panel?.refresh();
 }
@@ -2168,6 +2186,7 @@ function onPlayerEnabledChange() {
     player.panel?.close();
     if (player.view?.url) player.client?.send('stop');
   }
+  syncMusicWidgets();
 }
 
 function syncPlayerSettingsUI() {
@@ -2278,7 +2297,6 @@ function publishWebDockNow() {
     recents.map((item) => webDockItem(item, 'dock-recent')),
     [
       webDockItem(BUILTIN_ITEMS['app:settings'], 'dock-app'),
-      webDockItem(BUILTIN_ITEMS['app:widgets'], 'dock-app'),
       ...(state.settings.playerEnabled ? [webDockItem(BUILTIN_ITEMS['app:player'], 'dock-app')] : [])
     ]
   ].filter((group) => group.length);
@@ -3115,14 +3133,15 @@ function createSettingsWindow() {
     <section class="settings-group">
       <h3>Widgets</h3>
       <div class="settings-line">
-        <div class="settings-line__text"><strong>Widgets aktivieren</strong><small>Notizen, Aufgaben, Timer, Kalender und Weltuhren auf dem Desktop</small></div>
+        <div class="settings-line__text"><strong>Widgets aktivieren</strong><small>Musik, Notizen, Aufgaben, Timer, Kalender und Weltuhren auf dem Desktop</small></div>
         <label class="settings-switch"><input type="checkbox" data-widget-role="enabled"><span></span></label>
       </div>
       <div class="settings-line">
-        <div class="settings-line__text"><strong>Verfügbare Typen</strong><small>Notiz, Aufgaben, Timer, Kalender und Weltuhr</small></div>
+        <div class="settings-line__text"><strong>Verfügbare Typen</strong><small>Musik, Notiz, Aufgaben, Timer, Kalender und Weltuhr</small></div>
       </div>
       <div class="settings-actions">
         <select class="settings-select" data-widget-role="type" aria-label="Widget-Typ">
+          <option value="music">Musik</option>
           <option value="note">Notiz</option>
           <option value="tasks">Aufgaben</option>
           <option value="timer">Timer</option>
@@ -3664,6 +3683,7 @@ function showDockAppMenu(x, y, item) {
     showContextMenu(x, y, [
       { label: 'Widgets öffnen', icon: 'widgets', action: openWidgetsSettings },
       { separator: true },
+      { label: 'Musik hinzufügen', icon: 'player', action: () => addWidget('music') },
       { label: 'Notiz hinzufügen', icon: 'copy', action: () => addWidget('note') },
       { label: 'Aufgaben hinzufügen', icon: 'check', action: () => addWidget('tasks') },
       { label: 'Timer hinzufügen', icon: 'clock', action: () => addWidget('timer') },
@@ -3716,7 +3736,7 @@ function commandResults() {
     { group: 'Befehle', title: 'Hintergrund-Pack wählen', sub: 'Ordner mit Bildern auswählen', icon: 'folder', hint: 'Ordner', action: () => refs.wallpaperPackInput.click() },
     { group: 'Befehle', title: 'Desktop-Symbole anordnen', sub: 'Symbole wieder im Raster ausrichten', icon: 'grid', hint: 'Ordnen', action: arrangeIcons },
     { group: 'Befehle', title: 'Lesezeichen aktualisieren', sub: 'Bookmarks und Verlauf neu laden', icon: 'refresh', hint: 'Laden', action: () => refreshData().catch(() => {}) },
-    { group: 'Befehle', title: 'Widgets öffnen', sub: t('Fünf Widget-Typen verwalten'), icon: 'widgets', hint: 'Widgets', action: openWidgetsSettings },
+    { group: 'Befehle', title: 'Widgets öffnen', sub: t('Sechs Widget-Typen verwalten'), icon: 'widgets', hint: 'Widgets', action: openWidgetsSettings },
     { group: 'Befehle', title: t('Hush Spaces öffnen'), sub: t('Lokale Arbeitsbereiche verwalten'), icon: 'spaces', hint: 'Spaces', action: openSpacesSettings },
     { group: 'Befehle', title: t('Space hinzufügen'), sub: t('Maximal drei Spaces'), icon: 'plus', hint: 'Space', action: addSpace },
     ...state.spaces.map((space) => ({
@@ -4570,7 +4590,7 @@ function cleanupDrag() {
 
 function widgetTitle(type) {
   const labels = {
-    note: 'Notiz', tasks: 'Aufgaben', timer: 'Timer', calendar: 'Kalender', worldclock: 'Weltuhr'
+    music: 'Musik', note: 'Notiz', tasks: 'Aufgaben', timer: 'Timer', calendar: 'Kalender', worldclock: 'Weltuhr'
   };
   return t(labels[type] || 'Widget');
 }
@@ -4580,6 +4600,7 @@ function defaultWidgetData(type) {
   if (type === 'tasks') return { items: [] };
   if (type === 'timer') return { minutes: 25, remaining: 1500, running: false, endsAt: null };
   if (type === 'worldclock') return { zone: WIDGET_TIMEZONES[0] };
+  if (type === 'music') return { favorites: [] };
   return {};
 }
 
@@ -4600,8 +4621,8 @@ function sanitizeWidgets(raw) {
     if (seen.has(id)) id = uid('widget');
     seen.add(id);
     const size = WIDGET_DEFAULT_SIZES[entry.type] || WIDGET_DEFAULT_SIZES.note;
-    const w = Math.round(clamp(numberOr(entry.w, size.w), WIDGET_MIN_W, WIDGET_MAX_W));
-    const h = Math.round(clamp(numberOr(entry.h, size.h), WIDGET_MIN_H, WIDGET_MAX_H));
+    const w = Math.round(clamp(numberOr(entry.w, size.w), widgetMinW(entry.type), WIDGET_MAX_W));
+    const h = Math.round(clamp(numberOr(entry.h, size.h), widgetMinH(entry.type), WIDGET_MAX_H));
     const x = clamp(numberOr(entry.x, 0.68), 0, 0.94);
     const y = clamp(numberOr(entry.y, 0.18), 0, 0.86);
     const data = entry.data && typeof entry.data === 'object' ? entry.data : {};
@@ -4626,6 +4647,8 @@ function sanitizeWidgets(raw) {
       cleanData = { minutes, remaining, running, endsAt: running ? endsAt : null };
     } else if (entry.type === 'worldclock') {
       cleanData = { zone: WIDGET_TIMEZONES.includes(data.zone) ? data.zone : WIDGET_TIMEZONES[0] };
+    } else if (entry.type === 'music') {
+      cleanData = sanitizeMusicWidgetData(data);
     }
     result.push({ id, type: entry.type, x, y, w, h, data: cleanData });
   }
@@ -4677,6 +4700,12 @@ function renderCalendar(container) {
 
 function widgetMarkup(widget) {
   const data = widget.data || {};
+  if (widget.type === 'music') {
+    // No title bar: the whole surface is the drag handle (controls excluded).
+    const remove = escapeXml(t('Widget entfernen'));
+    const resize = escapeXml(t('Größe ändern'));
+    return `${musicWidgetMarkup()}<button type="button" class="hush-widget__button mw-remove" data-widget-action="remove" aria-label="${remove}" title="${remove}"><span class="glyph" data-icon="close"></span></button><span class="hush-widget__resize" data-widget-role="resize" title="${resize}" aria-label="${resize}"></span>`;
+  }
   const icon = WIDGET_ICONS[widget.type] || 'grid';
   const title = escapeXml(widgetTitle(widget.type));
   const removeLabel = escapeXml(t('Widget entfernen'));
@@ -4724,6 +4753,28 @@ function renderWidgets() {
   hydrateIcons(refs.widgetLayer);
   applyWidgetVisibility();
   tickWidgets();
+  syncMusicWidgets();
+}
+
+let musicWidgets = null;
+function syncMusicWidgets() {
+  if (!refs.widgetLayer) return;
+  musicWidgets ||= createMusicWidgets({
+    layer: refs.widgetLayer,
+    client: () => (state.settings.playerEnabled ? player.client : null),
+    feed: player.feed,
+    t,
+    openPanel: () => togglePlayer(true),
+    getData: (id) => findWidget(id)?.data || null,
+    setData: (id, data) => {
+      const widget = findWidget(id);
+      if (!widget) return;
+      widget.data = data;
+      persist();
+    },
+    reducedMotion: () => !state.settings.animations || prefersReducedMotion()
+  });
+  musicWidgets.sync();
 }
 
 function updateWorldClocks() {
@@ -4819,7 +4870,7 @@ function addWidget(type) {
   const widget = {
     id: uid('widget'),
     type,
-    x: clamp(0.68 + step * 0.035, 0, 0.86),
+    x: clamp((type === 'music' ? 0.52 : 0.68) + step * 0.035, 0, 0.86),
     y: clamp(0.16 + step * 0.045, 0, 0.72),
     w: size.w,
     h: size.h,
@@ -5250,8 +5301,8 @@ function onWidgetPointerMove(event) {
     widget.x = clamp(widgetDrag.x + (event.clientX - widgetDrag.startX) / (window.innerWidth || 1280), 0, 0.94);
     widget.y = clamp(widgetDrag.y + (event.clientY - widgetDrag.startY) / (window.innerHeight || 720), 0, 0.86);
   } else {
-    widget.w = Math.round(clamp(widgetDrag.w + event.clientX - widgetDrag.startX, WIDGET_MIN_W, Math.min(WIDGET_MAX_W, (window.innerWidth || 1280) - 32)));
-    widget.h = Math.round(clamp(widgetDrag.h + event.clientY - widgetDrag.startY, WIDGET_MIN_H, Math.min(WIDGET_MAX_H, (window.innerHeight || 720) - 70)));
+    widget.w = Math.round(clamp(widgetDrag.w + event.clientX - widgetDrag.startX, widgetMinW(widget.type), Math.min(WIDGET_MAX_W, (window.innerWidth || 1280) - 32)));
+    widget.h = Math.round(clamp(widgetDrag.h + event.clientY - widgetDrag.startY, widgetMinH(widget.type), Math.min(WIDGET_MAX_H, (window.innerHeight || 720) - 70)));
   }
   positionWidgetNode(widgetDrag.node, widget);
 }
@@ -5582,10 +5633,11 @@ function bindEvents() {
   });
   refs.dockWrap.addEventListener('pointermove', (event) => {
     dockPointerX = event.clientX;
+    dockPointerY = event.clientY;
     if (!state.settings.magnify || dockRaf || drag.active) return;
     dockRaf = requestAnimationFrame(() => {
       dockRaf = 0;
-      updateDockMagnification(dockPointerX);
+      updateDockMagnification(dockPointerX, dockPointerY);
     });
   });
   refs.dockWrap.addEventListener('pointerleave', () => {

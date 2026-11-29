@@ -70,9 +70,12 @@ export function createListener() {
      */
     step(frame, serial, dt, scale = 1) {
       const target = frame || null;
-      s.level = follow(s.level, (target?.level || 0) * scale, dt, 18, 160);
-      for (let i = 0; i < 7; i += 1) s.bands[i] = follow(s.bands[i], (target?.bands[i] || 0) * scale, dt, 15, 140);
-      for (let i = 0; i < SPEC_BINS; i += 1) s.spec[i] = follow(s.spec[i], (target?.spec[i] || 0) * scale, dt, 12, 120);
+      // Sensitivity scales the measured sound; loud passages stay capped at 1,
+      // so a higher setting mostly lifts quiet music.
+      const sc = (v) => Math.min(1, (v || 0) * scale);
+      s.level = follow(s.level, sc(target?.level), dt, 18, 160);
+      for (let i = 0; i < 7; i += 1) s.bands[i] = follow(s.bands[i], sc(target?.bands[i]), dt, 15, 140);
+      for (let i = 0; i < SPEC_BINS; i += 1) s.spec[i] = follow(s.spec[i], sc(target?.spec[i]), dt, 12, 120);
       // Onsets: jump up when a new frame reports a hit, then decay quickly.
       const fresh = target && serial !== lastSerial;
       lastSerial = serial;
@@ -80,9 +83,9 @@ export function createListener() {
       s.snare *= Math.exp(-dt / 110);
       s.hat *= Math.exp(-dt / 60);
       if (fresh) {
-        s.kick = Math.max(s.kick, target.kick * scale);
-        s.snare = Math.max(s.snare, target.snare * scale);
-        s.hat = Math.max(s.hat, target.hat * scale);
+        s.kick = Math.max(s.kick, sc(target.kick));
+        s.snare = Math.max(s.snare, sc(target.snare));
+        s.hat = Math.max(s.hat, sc(target.hat));
       }
       // Movement accumulates with the energy of the music – zero when silent.
       s.motion += (dt / 1000) * (s.level * 1.2 + s.kick * 2.2 + s.bands[4] * 0.6);
@@ -111,12 +114,13 @@ export function createMusicVisuals(options) {
   const { canvas, feed } = options;
   const ctx = canvas?.getContext?.('2d', { alpha: true }) || null;
   if (!ctx || !feed) {
-    return { update() {}, setMode() {}, setReducedMotion() {}, mode: () => 'off', destroy() {} };
+    return { update() {}, setMode() {}, setReducedMotion() {}, setSensitivity() {}, mode: () => 'off', destroy() {} };
   }
   const listener = createListener();
   const sig = listener.signals;
   let mode = 'horizon';
   let reduce = false;
+  let sensitivity = 1;
   let view = null;
   let raf = 0;
   let last = 0;
@@ -430,7 +434,7 @@ export function createMusicVisuals(options) {
     colors = currentColors();
     // Only frames while this player is playing count.
     const data = view?.playing ? feed.latest(now) : null;
-    listener.step(data, feed.serial(), dt, reduce ? 0.4 : 1);
+    listener.step(data, feed.serial(), dt, sensitivity * (reduce ? 0.4 : 1));
     options.onSignal?.({
       beat: clamp(sig.kick, 0, 1),
       energy: sig.level,
@@ -495,6 +499,10 @@ export function createMusicVisuals(options) {
       else if (view?.playing && feed.latest()) start();
     },
     setReducedMotion(value) { reduce = !!value; },
+    setSensitivity(value) {
+      const n = Number(value);
+      sensitivity = Number.isFinite(n) ? Math.min(2.5, Math.max(0.25, n)) : 1;
+    },
     mode: () => mode,
     destroy() {
       stop();

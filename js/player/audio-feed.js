@@ -27,13 +27,19 @@ export function sanitizeAudioFrame(raw) {
   };
 }
 
-export function createAudioFeed() {
+/**
+ * @param {{listen?: boolean}} [options] listen: receive frames as runtime
+ *   messages (Hush pages). Content scripts get them through a port instead
+ *   and call push() themselves.
+ */
+export function createAudioFeed(options = {}) {
   const chromeApi = globalThis.chrome;
   let frame = null;
   let receivedAt = -Infinity;
   let serial = 0;
   const listeners = new Set();
-  const available = !!(chromeApi?.runtime?.id && chromeApi.runtime.onMessage);
+  let available = false;
+  try { available = options.listen !== false && !!(chromeApi?.runtime?.id && chromeApi.runtime.onMessage); } catch {}
 
   function push(raw) {
     const clean = sanitizeAudioFrame(raw);

@@ -11,6 +11,8 @@ import { t, useLanguage } from '../i18n.js';
 import { createPlayerClient, playerView } from '../player/client.js';
 import { createPlayerPanel } from '../player/panel.js';
 import { WEB_DOCK_PREFS_KEY, WEB_DOCK_SNAPSHOT_KEY, sanitizeWebDockPrefs } from './bridge.js';
+import { createFxStore } from '../player/fx.js';
+import { createMusicOverlay } from './overlay.js';
 
 const chromeApi = globalThis.chrome;
 const HOST = location.hostname.replace(/^www\./, '').toLowerCase();
@@ -28,7 +30,6 @@ const FALLBACK_SNAPSHOT = Object.freeze({
     [{ id: 'app:finder', kind: 'app', app: 'finder', title: 'Ablage', source: 'dock-app' }],
     [
       { id: 'app:settings', kind: 'app', app: 'settings', title: 'Darstellung', source: 'dock-app' },
-      { id: 'app:widgets', kind: 'app', app: 'widgets', title: 'Widgets', source: 'dock-app' },
       { id: 'app:player', kind: 'app', app: 'player', title: 'Player', source: 'dock-app' }
     ]
   ]
@@ -85,10 +86,12 @@ const OWN_CSS = `
 .hush-root.theme-light .webdock-gear { background: rgba(245, 245, 248, .96); color: #16161c; border-color: rgba(0, 0, 0, .14); }
 .hush-root .dock-item.webdock-pin .builtin-icon { opacity: .78; transition: opacity .18s, transform .2s var(--spring, ease); }
 .hush-root .dock-item.webdock-pin:hover .builtin-icon { opacity: 1; }
-.hush-root .dock-item.webdock-pin .builtin-icon .glyph svg { transition: transform .25s var(--spring, ease); }
-.hush-root .dock-item.webdock-pin.is-active .builtin-icon { opacity: 1; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .55), 0 6px 18px rgba(0, 0, 0, .3); }
-.hush-root .dock-item.webdock-pin.is-active .builtin-icon .glyph svg { transform: rotate(-28deg); }
-.hush-root .dock-item.webdock-pin.is-active .builtin-icon .glyph svg path:first-child { fill: currentColor; }
+.hush-root .dock-item.webdock-pin .builtin-icon .glyph svg { transition: transform .25s var(--spring, ease); transform-origin: 50% 85%; }
+.hush-root .dock-item.webdock-pin .builtin-icon .glyph svg .pin-body { fill: currentColor; fill-opacity: 0; transition: fill-opacity .2s; }
+.hush-root .dock-item.webdock-pin:hover .builtin-icon .glyph svg { transform: rotate(-12deg); }
+.hush-root .dock-item.webdock-pin.is-active .builtin-icon { opacity: 1; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .5), 0 6px 18px rgba(0, 0, 0, .3); }
+.hush-root .dock-item.webdock-pin.is-active .builtin-icon .glyph svg { transform: none; }
+.hush-root .dock-item.webdock-pin.is-active .builtin-icon .glyph svg .pin-body { fill-opacity: .9; }
 .hush-root .dock-item.webdock-pin.is-busy { pointer-events: none; }
 .context-menu.webdock-menu { position: fixed; min-width: 260px; }
 .context-menu.webdock-menu .context-item__hint { display: block; font-size: 10px; opacity: .55; margin-top: 2px; white-space: normal; }
@@ -201,13 +204,9 @@ function render() {
   const groups = (snapshot.groups || [])
     .map((group) => group.filter((item) => item.app !== 'player' || snapshot.playerEnabled !== false))
     .filter((group) => group.length);
-  groups.forEach((group, index) => {
-    if (index) {
-      const sep = document.createElement('div');
-      sep.className = 'dock-separator';
-      refs.dock.append(sep);
-    }
-    group.forEach((item) => {
+  // Old snapshots may still contain the widgets button; it is gone now.
+  groups.forEach((group) => {
+    group.filter((item) => item.app !== 'widgets').forEach((item) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'dock-item';
@@ -236,7 +235,7 @@ function render() {
       refs.dock.append(button);
     });
   });
-  appendPinButton(size, groups.length > 0);
+  appendPinButton(size);
   refs.gear.title = t('Dock-Optionen');
   refs.gear.setAttribute('aria-label', t('Dock-Optionen'));
   syncPlayerButton();
@@ -265,13 +264,8 @@ function pinnedHere() {
 }
 
 let pinBusy = false;
-function appendPinButton(size, separate) {
+function appendPinButton(size) {
   if (!pageUrl(location.href)) return;
-  if (separate) {
-    const sep = document.createElement('div');
-    sep.className = 'dock-separator';
-    refs.dock.append(sep);
-  }
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'dock-item webdock-pin';
@@ -523,6 +517,7 @@ function shutDown() {
   clearTimeout(exitTimer);
   try { if (storageListener) chromeApi.storage.onChanged.removeListener(storageListener); } catch {}
   try { panel?.close?.(); } catch {}
+  try { overlay?.destroy(); } catch {}
   try { unmount(); } catch {}
 }
 
@@ -744,6 +739,7 @@ function ensurePanel() {
     mount: refs.root,
     client,
     t,
+    fx: fxStore(),
     anchor: () => {
       const rect = playerButton()?.getBoundingClientRect();
       return rect && rect.width ? rect : null;
@@ -764,10 +760,20 @@ function togglePlayer() {
   instance.open();
 }
 
+let fx = null;
+function fxStore() {
+  fx ||= createFxStore();
+  return fx;
+}
+
+// See-through music effect over this page (switched on in the player panel).
+let overlay = null;
 function watchPlayer() {
   client ||= createPlayerClient();
-  client.ready.then(() => { playerViewState = playerView(client.snapshot()); syncPlayerButton(); });
-  client.subscribe((snap) => { playerViewState = playerView(snap); syncPlayerButton(); });
+  overlay ||= createMusicOverlay({ fx: fxStore(), view: () => playerViewState, alive: () => alive() && !shutDownDone });
+  client.ready.then(() => { playerViewState = playerView(client.snapshot()); syncPlayerButton(); overlay?.sync(); });
+  client.subscribe((snap) => { playerViewState = playerView(snap); syncPlayerButton(); overlay?.sync(); });
+  fxStore().ready.then(() => overlay?.sync());
 }
 
 // --- Start -----------------------------------------------------------------
@@ -803,7 +809,10 @@ async function start() {
     if (!alive()) { shutDown(); return; }
     fn(event);
   }, { ...options, signal: life.signal });
-  on(document, 'visibilitychange', () => { if (!document.hidden) refreshOpenHosts(); });
+  on(document, 'visibilitychange', () => {
+    overlay?.sync();
+    if (!document.hidden) refreshOpenHosts();
+  });
   on(document, 'fullscreenchange', () => refs.root?.classList.toggle('is-fullscreen', !!document.fullscreenElement));
   on(window, 'pointermove', onPointerMove, { passive: true });
   on(window, 'resize', () => panel?.reposition());

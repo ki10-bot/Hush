@@ -22,17 +22,30 @@ function extensionClient() {
   const notify = () => listeners.forEach((fn) => fn(snapshot()));
   const snapshot = () => ({ config, live, beats });
 
-  const ready = Promise.all([
-    chromeApi.storage.local.get([PLAYER_CONFIG_KEY, BEATS_KEY]),
-    chromeApi.storage.session.get(PLAYER_LIVE_KEY)
-  ]).then(([local, session]) => {
+  // After an extension reload/update the old page context loses its
+  // connection; every chrome.* call then throws "Extension context
+  // invalidated". Check first and stay quiet instead of throwing.
+  const alive = () => {
+    try { return !!chromeApi.runtime?.id; } catch { return false; }
+  };
+  const ready = (async () => {
+    if (!alive()) throw new Error('context');
+    return Promise.all([
+      chromeApi.storage.local.get([PLAYER_CONFIG_KEY, BEATS_KEY]),
+      chromeApi.storage.session.get(PLAYER_LIVE_KEY)
+    ]);
+  })().then(([local, session]) => {
     config = { ...DEFAULT_CONFIG, ...(local[PLAYER_CONFIG_KEY] || {}) };
     beats = local[BEATS_KEY] || {};
     live = session[PLAYER_LIVE_KEY] || null;
     notify();
   }).catch(() => {});
 
-  chromeApi.storage.onChanged.addListener((changes, area) => {
+  const onStorage = (changes, area) => {
+    if (!alive()) {
+      try { chromeApi.storage.onChanged.removeListener(onStorage); } catch {}
+      return;
+    }
     if (area === 'local' && changes[PLAYER_CONFIG_KEY]) {
       config = { ...DEFAULT_CONFIG, ...(changes[PLAYER_CONFIG_KEY].newValue || {}) };
       notify();
@@ -45,7 +58,8 @@ function extensionClient() {
       live = changes[PLAYER_LIVE_KEY].newValue || null;
       notify();
     }
-  });
+  };
+  try { chromeApi.storage.onChanged.addListener(onStorage); } catch {}
 
   return {
     available: true,
@@ -57,6 +71,7 @@ function extensionClient() {
         const parsed = parsePlayerLink(payload.url);
         if (!parsed.ok) return { ok: false, error: parsed.error };
       }
+      if (!alive()) return { ok: false, error: 'context' };
       try {
         return await chromeApi.runtime.sendMessage({ type: 'hush-player:cmd', cmd, payload }) || { ok: false };
       } catch (error) {
