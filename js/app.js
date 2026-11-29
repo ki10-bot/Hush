@@ -365,7 +365,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.6.2';
+const APP_VERSION = '2.6.3';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);

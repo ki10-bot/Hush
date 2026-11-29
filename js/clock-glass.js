@@ -254,7 +254,7 @@ function arch({ x0, x1, y, dir = 1, S, Sh, f = 1, half = 'both' }) {
   } else {
     ring = [[x0, Y(depth), false], ...outer, [x1, Y(depth), false], [x1 - S, Y(depth), false], ...inner.reverse(), [x0 + S, Y(depth), false]];
   }
-  return { ring, depth, ai, ao };
+  return { ring, depth, ai, ao, outer, cx };
 }
 
 /** How much an arch must be flattened to fit into `avail` px. */
@@ -276,6 +276,94 @@ function clipBelow(ring, yMax) {
     if (inP !== inQ) {
       const t = (yMax - p[1]) / (q[1] - p[1]);
       out.push([p[0] + (q[0] - p[0]) * t, yMax, true]);
+    }
+  }
+  return out;
+}
+
+/** x of the half of an outer arch on `side` (1 right, -1 left) at height y. */
+function xOnArch(a, side, y) {
+  const pts = a.outer.filter((p) => (p[0] - a.cx) * side >= 0);
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[i + 1];
+    if ((y - y0) * (y - y1) <= 0 && y0 !== y1) return x0 + (x1 - x0) * (y - y0) / (y1 - y0);
+  }
+  return null;
+}
+
+/**
+ * Smooths the notch where two stacked outer arches meet (waist of 8 and 3).
+ * `upper` closes a bowl from below, `lower` opens the next bowl; the piece
+ * fills the V between them up to a soft quadratic curve, so the outline
+ * flows through the waist instead of breaking into a sharp kink.
+ */
+function waistFillet(upper, lower, side, yTop, yBot, d) {
+  const xa = (y) => xOnArch(upper, side, y);
+  const xb = (y) => xOnArch(lower, side, y);
+  let lo = yTop;
+  let hi = yBot;
+  const diff = (y) => {
+    const a = xa(y);
+    const b = xb(y);
+    return a === null || b === null ? null : (a - b) * side;
+  };
+  // Upper contour runs outside above the crossing, the lower one below it.
+  for (let i = 0; i < 40; i += 1) {
+    const m = (lo + hi) / 2;
+    const v = diff(m);
+    if (v === null) return null;
+    if (v > 0) lo = m; else hi = m;
+  }
+  const yv = (lo + hi) / 2;
+  const y1 = yv - d;
+  const y2 = yv + d;
+  const x1 = xa(y1);
+  const x2 = xb(y2);
+  if (x1 === null || x2 === null) return null;
+  const e = Math.max(0.2, d * 0.04);
+  const s1 = (xa(y1 + e) - xa(y1 - e)) / (2 * e);   // dx/dy at the start
+  const s2 = (xb(y2 + e) - xb(y2 - e)) / (2 * e);
+  // Control point: intersection of both tangents.
+  let cy = s1 === s2 ? yv : (x2 - x1 + s1 * y1 - s2 * y2) / (s1 - s2);
+  cy = Math.min(y2, Math.max(y1, cy));
+  const cxp = x1 + s1 * (cy - y1);
+  const ring = [];
+  for (let i = 0; i <= 16; i += 1) {
+    const t = i / 16;
+    const u = 1 - t;
+    ring.push([u * u * x1 + 2 * u * t * cxp + t * t * x2, u * u * y1 + 2 * u * t * cy + t * t * y2, false]);
+  }
+  for (let i = 1; i <= 8; i += 1) {
+    const y = y2 - (y2 - yv) * i / 8;
+    ring.push([xb(y), y, false]);
+  }
+  for (let i = 1; i < 8; i += 1) {
+    const y = yv - (yv - y1) * i / 8;
+    ring.push([xa(y), y, false]);
+  }
+  // Pull the hidden side a little inside so the piece overlaps the arches.
+  ring.push([xa(y1) - side * 0.5, y1, false]);
+  return ring;
+}
+
+/** Keeps the part of a ring with y ≥ yMin; the cut corners get rounded. */
+function clipAbove(ring, yMin) {
+  return clipBelow(ring.map(([x, y, r]) => [x, -y, r]), -yMin).map(([x, y, r]) => [x, -y, r]);
+}
+
+/** Keeps the part of a ring with x ≥ xMin. */
+function clipLeft(ring, xMin) {
+  const out = [];
+  for (let i = 0; i < ring.length; i += 1) {
+    const p = ring[i];
+    const q = ring[(i + 1) % ring.length];
+    const inP = p[0] >= xMin;
+    const inQ = q[0] >= xMin;
+    if (inP) out.push(p);
+    if (inP !== inQ) {
+      const t = (xMin - p[0]) / (q[0] - p[0]);
+      out.push([xMin, p[1] + (q[1] - p[1]) * t, false]);
     }
   }
   return out;
@@ -341,12 +429,31 @@ function glyph(ch, W, H, S) {
       rect(0, top.depth, S, Math.max(top.depth + S * 0.3, H * 0.25), roundBottom);
       const ym = top.depth + (H - top.depth) * 0.05;
       rect(W - S, top.depth, W, ym, plain);
-      const xe = hs + S * 0.15;
-      const ye = H - hh;
-      const c = new Centre().move(W - hs, ym - S * 0.5).line(W - hs, ym)
-        .cubic(W - hs, ym + (ye - ym) * 0.3, xe + (W - hs - xe) * 0.52, ym + (ye - ym) * 0.52, xe, ye);
-      pieces.push(strokeOutline(c.pts, S, Sh, { start: 'hidden', end: 'hidden' }));
-      rect(0, H - Sh, W, H);
+      // The diagonal's outer (left) edge runs straight into the left end of
+      // the base – no step, no spur.
+      const yBase = H - Sh;
+      const ye = H - hh * 0.5;
+      const diagonal = (xe) => {
+        const c = new Centre().move(W - hs, Math.min(ym - 0.5, Math.max(top.depth, ym - S * 0.5))).line(W - hs, ym)
+          .cubic(W - hs, ym + (ye - ym) * 0.3, xe + (W - hs - xe) * 0.52, ym + (ye - ym) * 0.52, xe, ye);
+        return strokeOutline(c.pts, S, Sh, { start: 'hidden', end: 'hidden' });
+      };
+      const leftEdgeAt = (rings, y) => {
+        let best = Infinity;
+        for (const r of rings) {
+          for (let i = 0; i < r.length; i += 1) {
+            const p = r[i];
+            const q = r[(i + 1) % r.length];
+            if ((y - p[1]) * (y - q[1]) <= 0 && p[1] !== q[1]) best = Math.min(best, p[0] + (q[0] - p[0]) * (y - p[1]) / (q[1] - p[1]));
+          }
+        }
+        return best;
+      };
+      let xe = hs;
+      for (let i = 0; i < 4; i += 1) xe -= leftEdgeAt(diagonal(xe), yBase);
+      const diag = diagonal(xe).map((r) => clipBelow(clipLeft(r, 0), H));
+      pieces.push(diag);
+      rect(0, yBase, W, H, [false, true, true, true]);
       return { w: W, pieces };
     }
     case '3': {
@@ -364,6 +471,8 @@ function glyph(ch, W, H, S) {
       const fl = fit((H - m + hh) / 2);
       const q2 = A({ x0: 2 * cq - W, x1: W, y: m - hh, f: fl, half: 'right' });
       ring(q2.ring);
+      const r3 = waistFillet(q1, q2, 1, m - hh, m + hh, S * 1.1);
+      if (r3) ring(r3);
       const bot = A({ x0: 0, x1: W, y: H, dir: -1, f: fl });
       ring(bot.ring);
       rect(W - S, m - hh + q2.depth, W, H - bot.depth, plain);
@@ -374,14 +483,18 @@ function glyph(ch, W, H, S) {
       const xs = W * 0.69;
       const yb = H * 0.69;
       rect(xs - hs, 0, xs + hs, H);
-      rect(0, yb - hh, W, yb + hh);
+      rect(0, yb - hh, W, yb + hh, [false, true, true, true]);
+      // Diagonal: its outer edge ends exactly at the crossbar's top-left
+      // corner, so the two flow into each other without a spur.
       const Sd = S * 0.92;
+      const yt = yb - hh;
       let hw = Sd / 2;
       for (let i = 0; i < 3; i += 1) {
         const dx = (xs + hs - hw) - hw;
-        hw = Sd / 2 / Math.cos(Math.atan2(dx, yb));
+        hw = Sd / 2 / Math.cos(Math.atan2(dx, yt));
       }
-      ring([[xs + hs - 2 * hw, 0, true], [xs + hs, 0, true], [2 * hw, yb, false], [0, yb, false]]);
+      const slope = (xs + hs - 2 * hw) / yt;      // dx per dy of the edges
+      ring([[xs + hs - 2 * hw, 0, true], [xs + hs, 0, true], [xs + hs - slope * yb, yb, false], [0, yb, false], [0, yt, false]]);
       return { w: W, pieces };
     }
     case '5': {
@@ -391,13 +504,24 @@ function glyph(ch, W, H, S) {
       const right = A({ x0: 0, x1: W, y: bowlTop, f, half: 'right' });
       ring(right.ring);
       const left = A({ x0: 0, x1: W, y: bowlTop, f, half: 'left' });
-      const y5 = bowlTop + Sh + left.ai * 0.45;
+      const bot = A({ x0: 0, x1: W, y: H, dir: -1, f });
+      // The aperture (gap between stem and lower terminal) stays ~one stroke
+      // tall; on short, heavy digits the stem ends higher to make room.
+      const gap = S * 0.95;
+      const yTmax = H - Sh - S * 0.3;
+      const y5 = Math.max(bowlTop + Sh * 0.5, Math.min(bowlTop + Sh + left.ai * 0.45, yTmax - gap));
       ring(clipBelow(left.ring, y5));
       rect(0, Sh * 0.5, S, y5, [false, false, false, true]);
-      const bot = A({ x0: 0, x1: W, y: H, dir: -1, f });
-      ring(bot.ring);
+      const yT = Math.min(yTmax, Math.max(y5 + gap, Math.min(H - bot.depth - S * 0.3, H * 0.78)));
       rect(W - S, bowlTop + right.depth, W, H - bot.depth, plain);
-      rect(0, Math.max(y5 + S, Math.min(H - bot.depth - S * 0.3, H * 0.78)), S, H - bot.depth, roundTop);
+      if (yT > H - bot.depth) {
+        // Cut only the left half: a simple band, so the cut stays clean.
+        ring(A({ x0: 0, x1: W, y: H, dir: -1, f, half: 'right' }).ring);
+        ring(clipAbove(A({ x0: 0, x1: W, y: H, dir: -1, f, half: 'left' }).ring, yT));
+      } else {
+        ring(bot.ring);
+        rect(0, yT, S, H - bot.depth, roundTop);
+      }
       return { w: W, pieces };
     }
     case '6':
@@ -453,6 +577,10 @@ function glyph(ch, W, H, S) {
       ring(b2.ring);
       rect(0, yb + b1.depth, S, H - b2.depth, plain);
       rect(W - S, yb + b1.depth, W, H - b2.depth, plain);
+      for (const side of [1, -1]) {
+        const r = waistFillet(t2, b1, side, yb, ht, S * 1.1);
+        if (r) ring(r);
+      }
       return { w: W, pieces };
     }
     default:
@@ -562,34 +690,33 @@ export function createGlassClock(host) {
   const soften = svg('feGaussianBlur', { in: 'bent', stdDeviation: 0.6 });
   refract.append(mapImage, displace, soften);
 
-  // Bevel of a rounded glass rod, built from shifted soft copies of the
-  // outline (smooth, no lighting-filter grain): a bright band along the
-  // edges facing the light (top left), a weaker one on the far side, a fine
-  // rim line and the thin inner contour line of the iPhone glass digits.
+  // Light in the glass, like the iPhone's Liquid Glass digits: no drawn
+  // outline – the body glows softly towards its edges (light caught by the
+  // rounded glass), with smooth specular highlights on the edges facing the
+  // light (top left) and a weaker reflex on the far side. Everything is
+  // built from blurred copies of the outline, so all transitions are soft.
   const bevel = svg('filter', { id: `${id}-bevel`, x: 0, y: 0, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' });
   const bevelBlur = svg('feGaussianBlur', { in: 'SourceAlpha', result: 'soft' });
   const offA = svg('feOffset', { in: 'soft', result: 'oa' });
   const offB = svg('feOffset', { in: 'soft', result: 'ob' });
-  const rimErode = svg('feMorphology', { in: 'SourceAlpha', operator: 'erode', result: 'e0' });
-  const lineErode1 = svg('feMorphology', { in: 'SourceAlpha', operator: 'erode', result: 'e1' });
-  const lineErode2 = svg('feMorphology', { in: 'SourceAlpha', operator: 'erode', result: 'e2' });
-  const lineBlur = svg('feGaussianBlur', { in: 'line0', result: 'line' });
-  const mix = svg('feComposite', { in: 'hi', in2: 'edges', operator: 'arithmetic', k2: 1, k3: 1, result: 'light' });
+  const glowBlur = svg('feGaussianBlur', { in: 'SourceAlpha', result: 'g' });
   const hiMix = svg('feComposite', { in: 'ha', in2: 'hb', operator: 'arithmetic', k2: 1, k3: 0.45, result: 'hi' });
-  const edgeMix = svg('feComposite', { in: 'ring', in2: 'line', operator: 'arithmetic', k2: 1, k3: 0.6, result: 'edges' });
+  const edgeMix = svg('feComposite', { in: 'hi', in2: 'glow', operator: 'arithmetic', k2: 1, k3: 0.5, result: 'light' });
   const bevelFlood = svg('feFlood', { 'flood-color': '#fff', result: 'white' });
   bevel.append(
     bevelBlur, offA, offB,
-    svg('feComposite', { in: 'SourceAlpha', in2: 'oa', operator: 'out', result: 'ha' }),
-    svg('feComposite', { in: 'SourceAlpha', in2: 'ob', operator: 'out', result: 'hb' }),
+    svg('feComposite', { in: 'SourceAlpha', in2: 'oa', operator: 'out', result: 'ha0' }),
+    svg('feComposite', { in: 'SourceAlpha', in2: 'ob', operator: 'out', result: 'hb0' }),
+    // Soften the highlight bands themselves (no hard line at the edge).
+    svg('feGaussianBlur', { in: 'ha0', stdDeviation: 0.7, result: 'ha1' }),
+    svg('feGaussianBlur', { in: 'hb0', stdDeviation: 0.7, result: 'hb1' }),
+    svg('feComposite', { in: 'ha1', in2: 'SourceAlpha', operator: 'in', result: 'ha' }),
+    svg('feComposite', { in: 'hb1', in2: 'SourceAlpha', operator: 'in', result: 'hb' }),
     hiMix,
-    rimErode,
-    svg('feComposite', { in: 'SourceAlpha', in2: 'e0', operator: 'out', result: 'ring' }),
-    lineErode1, lineErode2,
-    svg('feComposite', { in: 'e1', in2: 'e2', operator: 'out', result: 'line0' }),
-    lineBlur,
+    glowBlur,
+    // Inner glow = A · (1 − blur(A)): strongest at the edge, fading inwards.
+    svg('feComposite', { in: 'SourceAlpha', in2: 'g', operator: 'arithmetic', k1: -1, k2: 1, result: 'glow' }),
     edgeMix,
-    mix,
     bevelFlood,
     svg('feComposite', { in: 'white', in2: 'light', operator: 'in' })
   );
@@ -648,15 +775,11 @@ export function createGlassClock(host) {
       setAttrs(art, { width, height, viewBox: `0 0 ${width} ${height}` });
       for (const node of [refract, bevel, mapImage]) setAttrs(node, { width, height });
       mapImage.setAttribute('href', refractionMap(layout));
-      const off = Math.max(0.8, S * 0.11);
-      bevelBlur.setAttribute('stdDeviation', r2(Math.max(0.7, S * 0.1)));
-      setAttrs(offA, { dx: r2(off), dy: r2(off * 1.25) });
-      setAttrs(offB, { dx: r2(-off * 0.8), dy: r2(-off) });
-      rimErode.setAttribute('radius', r2(Math.max(0.55, S * 0.03)));
-      const inset = Math.max(1.4, S * 0.085);
-      lineErode1.setAttribute('radius', r2(inset));
-      lineErode2.setAttribute('radius', r2(inset + Math.max(0.6, S * 0.03)));
-      lineBlur.setAttribute('stdDeviation', r2(Math.max(0.35, S * 0.012)));
+      const off = Math.max(1, S * 0.13);
+      bevelBlur.setAttribute('stdDeviation', r2(Math.max(0.9, S * 0.16)));
+      setAttrs(offA, { dx: r2(off * 0.8), dy: r2(off) });
+      setAttrs(offB, { dx: r2(-off * 0.6), dy: r2(-off * 0.8) });
+      glowBlur.setAttribute('stdDeviation', r2(Math.max(1.4, S * 0.27)));
       shadowBlur.setAttribute('stdDeviation', r2(Math.max(2, S * 0.35)));
       shadowOffset.setAttribute('dy', r2(Math.max(1.5, S * 0.22)));
     }
@@ -677,15 +800,17 @@ export function createGlassClock(host) {
       const liquid = material === 'liquid';
       displace.setAttribute('scale', r2(S * (liquid ? 1.25 : 0.55)));
       const filter = liquid
-        ? `url(#${id}-refract) brightness(1.06) saturate(1.1)`
+        ? `url(#${id}-refract) brightness(1.14) saturate(1.15)`
         : `blur(${r2(Math.max(4, S * 0.5))}px) url(#${id}-refract) brightness(1.18) saturate(1.45)`;
       backdrop.style.backdropFilter = filter;
       backdrop.style.webkitBackdropFilter = filter;
       const strength = 0.45 + 0.55 * opacity;
-      setAttrs(hiMix, { k2: r2((liquid ? 0.4 : 0.3) * strength), k3: r2((liquid ? 0.16 : 0.1) * strength) });
-      setAttrs(edgeMix, { k2: r2((liquid ? 0.32 : 0.3) * strength), k3: r2((liquid ? 0.26 : 0.12) * strength) });
+      setAttrs(hiMix, { k2: r2((liquid ? 0.5 : 0.34) * strength), k3: r2((liquid ? 0.2 : 0.12) * strength) });
+      setAttrs(edgeMix, { k2: 1, k3: r2((liquid ? 0.4 : 0.3) * strength) });
     }
-    const tint = material === 'flat' ? opacity : material === 'frosted' ? 0.16 + 0.3 * opacity : 0.02 + 0.06 * opacity;
+    // Milky glass body (Apple's glass digits are clearly lighter than the
+    // wallpaper); Transparenz makes it clearer.
+    const tint = material === 'flat' ? opacity : material === 'frosted' ? 0.22 + 0.4 * opacity : 0.08 + 0.34 * opacity;
     face.style.fill = material === 'flat' ? color : '#ffffff';
     face.style.opacity = String(r2(tint));
     shadow.style.opacity = String(material === 'flat' ? 0.24 : material === 'frosted' ? 0.14 : 0.1);

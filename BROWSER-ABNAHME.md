@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.6.2
+# Browser acceptance · Hush 2.6.3
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -57,6 +57,8 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 ## iPhone clock
 
 - [ ] Settings → Uhr-Stil → iPhone replaces the clock with big lock-screen numerals (no leading zero) and the short date (e.g. "Mo. 29. Nov.") just above. The own-font options disappear; Material (Liquid Glass, Milchglas, Flach), Dicke (Ultradünn–Schwarz), Uhr-Transparenz (0–85 %) and Höhe appear.
+- [ ] **Clean joins:** the 2's diagonal runs flush into the left end of its base and the 4's diagonal into the crossbar – no small spur or step; the waist of the 8 and the right side of the 3 flow softly; the 5 keeps an open aperture even at weight 900 / compact.
+- [ ] **Liquid Glass without an outline:** no drawn border or inner contour line – a milky glass body, edges that glow softly towards the light (top left), smooth transitions; on black it looks like light grey glass, on a photo like Apple's lock screen.
 - [ ] **Digit shapes like the iPhone (SF tall numerals):** soft, elongated curves – the counters of 0, 6, 8, 9, 3, 5 are tall round arches (much deeper than the outer curve), the outer arcs round, no squarish corners anywhere; flat-cut terminals with slightly rounded corners (6, 7, 2, 3, 5), slightly thinner horizontals, round colon dots. Nothing looks angular or pixelated – also at 4× size.
 - [ ] **Height like on the iPhone:** pulling the bottom grip makes the digits taller – the straight strokes grow, the arcs stay round, the stroke width stays the same and the two colon dots stay perfectly round (they only move apart, at 29 % / 71 %). Height goes up to 320 %.
 - [ ] **Live:** while dragging the bottom grip or the right grip, the digits *and* the glass (refraction, edge light) follow every mouse movement immediately – no jump or re-render after releasing.
