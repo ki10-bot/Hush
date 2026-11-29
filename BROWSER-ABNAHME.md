@@ -60,12 +60,42 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Arrow keys, Home and End move between tabs.
 - [ ] The whole Settings window is legible in the light theme.
 
+## Fonts
+
+- [ ] "Apple (SF)" uses SF Pro on macOS and the bundled Inter elsewhere; "Manrope" uses the bundled Manrope. Neither loads anything from the network.
+- [ ] Cyrillic text renders in both fonts.
+
+## Music player
+
+- [ ] The note icon sits at the end of the Dock; Settings → Musik → "Player im Dock" removes it and stops playback.
+- [ ] Pasting a YouTube video, a YouTube playlist, a YouTube Music link, a Spotify track/album/playlist, a SoundCloud track/set or a direct audio URL starts playback.
+- [ ] Unsupported links, SoundCloud short links, embed-blocked or private videos each show a clear hint.
+- [ ] Spotify without a Spotify login shows the 30-second preview hint; its volume control is disabled with a tooltip.
+- [ ] Loop is off on first use, toggles per click and survives reloads.
+- [ ] Music keeps playing after closing the Hush tab and while browsing other sites; volume changes apply immediately.
+- [ ] After a long pause (offscreen document closed) Play resumes at the saved position.
+- [ ] Effects Polarlicht, Puls, Glühwürmchen, Horizont and Aus switch live; nothing animates while paused.
+- [ ] Tap-Tempo: four taps set the BPM, the visuals follow it, and the value is remembered per track.
+- [ ] Reduced motion (system or "Animationen" off) keeps the visuals calm and stops the wallpaper breathing.
+- [ ] `newtab.html#app=player` opens the player.
+
+## Dock on websites
+
+- [ ] Every http(s) page shows the Hush Dock at the bottom with the same items, icons, colors, radius and blur as on the Hush screen.
+- [ ] Changing the Dock in Hush updates open websites without reloading them.
+- [ ] Links focus an existing tab of the same site or open in the current tab; middle-click/Ctrl-click opens a new tab.
+- [ ] Ablage, Darstellung and Widgets open Hush with that app; the note icon opens the player directly on the website.
+- [ ] The gear circle at the top-right appears on hover and offers: never on this website, hide for now (back after reload) and never on any website.
+- [ ] Hidden websites are listed in Settings → Dock auf Websites and can be restored there; the main switch re-enables the dock everywhere.
+- [ ] Fullscreen video hides the dock; page styles never leak into the dock and vice versa.
+- [ ] The page cannot see the user's dock items: icons are data URLs and the shadow root is closed.
+
 ## Safety
 
 - [ ] Option/Alt opens a safe local app card with no iframe and no unsafe embedding.
 - [ ] `javascript:` and unsafe `data:` URLs are blocked; labels use safe text handling.
 - [ ] No runtime CDN, inline extension script, external font or remote telemetry is loaded.
-- [ ] No rejected focus mode, transient popup or arbitrary embedded frame appears.
+- [ ] No rejected focus mode, transient popup or arbitrary embedded frame appears; the only frames are the player embeds (youtube-nocookie.com, open.spotify.com, w.soundcloud.com), hidden in the offscreen document.
 
 ## Environment note
 
