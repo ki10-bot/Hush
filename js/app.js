@@ -2544,7 +2544,7 @@ function focusWindow(id) {
   const entry = id ? windowRegistry.get(id) : null;
   if (!entry?.win?.isConnected) return;
   if (entry.win.classList.contains('is-minimized')) return;
-  if (entry.win.classList.contains('settings-window') && !entry.win.classList.contains('is-open')) return;
+  if (entry.win.classList.contains('settings-window') && !settingsWindowVisible(entry.win)) return;
   if (activeWindowId === id) return;
   windowZCounter += 1;
   windowRegistry.forEach((other, key) => other.win.classList.toggle('is-focused', key === id));
@@ -2557,7 +2557,7 @@ function focusTopWindow() {
   let bestZ = -Infinity;
   windowRegistry.forEach((entry, id) => {
     if (!entry.win?.isConnected || entry.win.classList.contains('is-minimized')) return;
-    if (entry.win.classList.contains('settings-window') && !entry.win.classList.contains('is-open')) return;
+    if (entry.win.classList.contains('settings-window') && !settingsWindowVisible(entry.win)) return;
     const z = Number(entry.win.style.zIndex || 0);
     if (z > bestZ) { bestZ = z; bestId = id; }
   });
@@ -2570,10 +2570,7 @@ function bindWindowShell(e, onClose = null, onMinimize = null, options = {}) {
   e.win.dataset.windowId = id;
   windowRegistry.set(id, e);
   e.closeBtn?.addEventListener('click', () => {
-    if (options.keepOnClose) {
-      e.win.classList.add('is-closing');
-      setTimeout(() => e.win.classList.remove('is-closing'), 320);
-    } else {
+    if (!options.keepOnClose) {
       e.win.classList.add('is-closing');
       windowRegistry.delete(id);
       if (activeWindowId === id) activeWindowId = null;
@@ -3505,30 +3502,67 @@ function closeSpotlight() {
 
 
 
+const SETTINGS_ENTER_MS = 360;
+const SETTINGS_LEAVE_MS = 240;
+let settingsAnimTimer = 0;
+
+function settingsWindowVisible(win = refs.settingsWindow) {
+  return !!win
+    && win.classList.contains('is-open')
+    && !win.classList.contains('is-leaving')
+    && !win.classList.contains('is-minimized');
+}
+
 function toggleSettings(force) {
-  const wasOpen = !!refs.settingsWindow?.classList.contains('is-open');
+  const wasOpen = settingsWindowVisible();
   const open = typeof force === 'boolean' ? force : !wasOpen;
   if (open) createSettingsWindow();
   else if (!refs.settingsWindow) return;
   const win = refs.settingsWindow;
-  win.classList.toggle('is-open', open);
-  refs.settingsPanel.classList.toggle('is-open', open);
-  win.setAttribute('aria-hidden', open ? 'false' : 'true');
-  refs.settingsPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
-  if (!open && state.captureShortcut) stopShortcutCapture();
   if (open) {
+    const appearing = !wasOpen;
+    clearTimeout(settingsAnimTimer);
+    win.classList.remove('is-leaving', 'is-closing', 'is-minimized');
+    win.classList.add('is-open');
+    refs.settingsPanel.classList.add('is-open');
+    win.setAttribute('aria-hidden', 'false');
+    refs.settingsPanel.setAttribute('aria-hidden', 'false');
+    if (appearing) {
+      win.classList.remove('is-entering');
+      void win.offsetWidth;
+      win.classList.add('is-entering');
+      settingsAnimTimer = setTimeout(() => win.classList.remove('is-entering'), SETTINGS_ENTER_MS);
+    }
     closeRenameDialog();
     hideContextMenu();
     switchSettingsTab('settings');
     focusWindow(win.dataset.windowId);
-  } else {
-    state.displayEditor.open = false;
-    refs.displayEditorStage?.classList.remove('is-active');
-    document.body.classList.remove('editor-open');
-    win.classList.remove('is-focused');
-    if (activeWindowId === win.dataset.windowId) activeWindowId = null;
-    focusTopWindow();
+    return;
   }
+
+  if (!win.classList.contains('is-open') || win.classList.contains('is-leaving')) return;
+  if (state.captureShortcut) stopShortcutCapture();
+  win.setAttribute('aria-hidden', 'true');
+  refs.settingsPanel.setAttribute('aria-hidden', 'true');
+  state.displayEditor.open = false;
+  refs.displayEditorStage?.classList.remove('is-active');
+  document.body.classList.remove('editor-open');
+  win.classList.remove('is-focused');
+  if (activeWindowId === win.dataset.windowId) activeWindowId = null;
+  const hide = () => {
+    win.classList.remove('is-open', 'is-leaving', 'is-entering', 'is-closing', 'is-minimized');
+    refs.settingsPanel.classList.remove('is-open');
+  };
+  clearTimeout(settingsAnimTimer);
+  if (win.classList.contains('is-minimized')) {
+    hide();
+  } else {
+    win.classList.remove('is-entering');
+    win.classList.add('is-leaving');
+    settingsAnimTimer = setTimeout(hide, SETTINGS_LEAVE_MS);
+  }
+  syncDockVisibility();
+  focusTopWindow();
 }
 
 function readFileAsDataURL(file) {
@@ -5039,7 +5073,7 @@ function bindEvents() {
     const item = lookupDockItem(button);
     if (!item) return;
     if (item.app === 'finder') openExplorer();
-    else if (item.app === 'settings') toggleSettings(!refs.settingsPanel.classList.contains('is-open'));
+    else if (item.app === 'settings') toggleSettings();
     else if (item.app === 'widgets') openWidgetsSettings();
     else if (item.app === 'spaces') openSpacesSettings();
     else openItem(item, { hushWindow: event.altKey });
@@ -5267,7 +5301,7 @@ function bindEvents() {
       if (state.rename.open) closeRenameDialog();
       else if (state.displayEditor.open) closeDisplayEditor();
       else if (state.spotlight.open) closeSpotlight();
-      else if (refs.settingsWindow?.classList.contains('is-open')) toggleSettings(false);
+      else if (settingsWindowVisible()) toggleSettings(false);
       else if (refs.contextMenu.classList.contains('is-open')) hideContextMenu();
       else if (state.selected) clearSelection();
     }

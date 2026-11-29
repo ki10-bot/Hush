@@ -2949,3 +2949,13 @@ body.theme-light .settings-editor-tab .display-editor__size span { color: #16161
 body.theme-light .settings-editor-tab .editor-themes button { color: rgba(22, 22, 28, .62); background: rgba(255, 255, 255, .72); border-color: rgba(0, 0, 0, .10); }
 body.theme-light .settings-editor-tab .editor-themes button:hover { color: #16161c; background: #fff; }
 body.theme-light .settings-editor-tab .editor-themes button.is-active { background: #16161c; color: #f7f7fa; border-color: #16161c; }
+
+/* Settings window: same soft entrance and exit as the Explorer */
+.settings-window.is-open.is-entering { animation: window-in .32s var(--ease) both !important; }
+.settings-window.is-open.is-leaving { animation: window-out .22s var(--ease) forwards !important; pointer-events: none !important; }
+.settings-window.is-open.is-minimized { animation: window-minimize .30s var(--ease) forwards !important; pointer-events: none !important; }
+.settings-window.is-open.is-maximized.is-entering,
+.settings-window.is-open.is-maximized.is-leaving { animation-name: settings-fade-in !important; }
+.settings-window.is-open.is-maximized.is-leaving { animation-name: settings-fade-out !important; }
+@keyframes settings-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes settings-fade-out { from { opacity: 1; } to { opacity: 0; } }
