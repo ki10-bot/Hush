@@ -960,29 +960,62 @@ async function clearWallpaperVideo(silent = false) {
 function effectiveDockSide() {
   return DOCK_SIDES.includes(state.settings.dockSide) ? state.settings.dockSide : 'bottom';
 }
-function syncDockVisibility() {
-  if (!state.settings.dockAutoHide || state.displayEditor.open || drag.active || drag.pending) {
-    document.body.classList.add('dock-visible');
+const DOCK_REVEAL_EDGE = 64;
+const DOCK_KEEP_MARGIN = 48;
+const DOCK_HIDE_DELAY = 320;
+let dockHideTimer = 0;
+
+function showDock() {
+  clearTimeout(dockHideTimer);
+  dockHideTimer = 0;
+  document.body.classList.add('dock-visible');
+}
+
+function hideDock(immediate = false) {
+  if (immediate) {
+    clearTimeout(dockHideTimer);
+    dockHideTimer = 0;
+    document.body.classList.remove('dock-visible');
     return;
   }
-  document.body.classList.remove('dock-visible');
+  if (dockHideTimer || !document.body.classList.contains('dock-visible')) return;
+  dockHideTimer = setTimeout(() => {
+    dockHideTimer = 0;
+    document.body.classList.remove('dock-visible');
+  }, DOCK_HIDE_DELAY);
 }
+
+function syncDockVisibility() {
+  if (!state.settings.dockAutoHide || state.displayEditor.open || drag.active || drag.pending) {
+    showDock();
+    return;
+  }
+  hideDock(true);
+}
+
 function onDockEdgeMove(event) {
   if (!state.settings.dockAutoHide) return;
   if (state.displayEditor.open || drag.active || drag.pending) {
-    document.body.classList.add('dock-visible');
+    showDock();
     return;
   }
   const side = document.documentElement.dataset.dockSide || 'bottom';
-  const edge = 24;
   const x = Number(event.clientX) || 0;
   const y = Number(event.clientY) || 0;
-  const near = side === 'top' ? y <= edge
-    : side === 'bottom' ? y >= window.innerHeight - edge
-      : side === 'left' ? x <= edge
-        : x >= window.innerWidth - edge;
-  const overDock = event.target instanceof Element && refs.dockWrap?.contains(event.target);
-  document.body.classList.toggle('dock-visible', near || overDock);
+  const near = side === 'top' ? y <= DOCK_REVEAL_EDGE
+    : side === 'bottom' ? y >= window.innerHeight - DOCK_REVEAL_EDGE
+      : side === 'left' ? x <= DOCK_REVEAL_EDGE
+        : x >= window.innerWidth - DOCK_REVEAL_EDGE;
+  let overDock = event.target instanceof Element && !!refs.dockWrap?.contains(event.target);
+  if (!overDock && document.body.classList.contains('dock-visible') && refs.dockWrap) {
+    // Keep the dock up while the pointer is on it or just around it, so it
+    // doesn't flicker away when the cursor drifts a few pixels off.
+    const rect = refs.dockWrap.getBoundingClientRect();
+    overDock = x >= rect.left - DOCK_KEEP_MARGIN && x <= rect.right + DOCK_KEEP_MARGIN
+      && y >= rect.top - DOCK_KEEP_MARGIN && y <= rect.bottom + DOCK_KEEP_MARGIN;
+  }
+  if (near || overDock) showDock();
+  else hideDock();
 }
 
 function safeTitle(value, fallback) {
@@ -5319,10 +5352,10 @@ function bindEvents() {
   }, 160));
   window.addEventListener('focus', scheduleRefresh);
   window.addEventListener('mousemove', onDockEdgeMove, { passive: true });
-  window.addEventListener('blur', () => { if (state.settings.dockAutoHide) document.body.classList.remove('dock-visible'); });
-  document.addEventListener('mouseleave', () => { if (state.settings.dockAutoHide) document.body.classList.remove('dock-visible'); });
-  refs.dockWrap.addEventListener('focusin', () => document.body.classList.add('dock-visible'));
-  refs.dockWrap.addEventListener('focusout', () => { if (state.settings.dockAutoHide) document.body.classList.remove('dock-visible'); });
+  window.addEventListener('blur', () => { if (state.settings.dockAutoHide) hideDock(true); });
+  document.addEventListener('mouseleave', () => { if (state.settings.dockAutoHide) hideDock(); });
+  refs.dockWrap.addEventListener('focusin', () => showDock());
+  refs.dockWrap.addEventListener('focusout', () => { if (state.settings.dockAutoHide) hideDock(); });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) persistNow();
     else scheduleRefresh();
