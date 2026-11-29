@@ -1,23 +1,31 @@
 // The "iPhone" clock: tall lock-screen numerals in one of three materials.
 //
-// The digits are not a font that gets scaled. Each one is built from a
-// centre line (straight strokes and arcs) drawn with one constant stroke
-// width – like the iPhone's adjustable clock. Making the clock taller only
-// lengthens the straight parts: arcs keep their shape, strokes keep their
-// thickness and the colon stays two round dots that simply move apart.
+// Geometry
+//   The digits are not a font that gets scaled. Every digit is built from a
+//   centre line (straight parts + squarish superellipse arcs) that is offset
+//   to both sides – like SF's tall lock-screen numerals: constant stems,
+//   slightly thinner horizontals, flat-cut terminals with softly rounded
+//   corners. Making the clock taller only lengthens the straight parts; the
+//   arcs keep their shape, strokes keep their weight and the colon stays two
+//   round dots that move apart.
 //
-// Materials
-//  · Liquid Glass – clear glass. The wallpaper is refracted through a
-//    rounded rim (displacement map from a true distance field of the digit
-//    shapes), with thin specular edges and a faint inner shade.
-//  · Frosted glass – the tinted variant: blurred, brightened wallpaper with a
-//    soft white tint, light refraction and the same rim light.
-//  · Flat – solid digits in the clock colour.
+// Rendering (all vector, recomputed synchronously on every change, so the
+// clock follows the editor grips live)
+//   · one outline path in <defs>; face, rim light, shadow and the clip of the
+//     glass backdrop all reference it
+//   · Liquid Glass – the wallpaper is refracted through the strokes like
+//     through rounded glass rods: backdrop-filter with a displacement map
+//     that an SVG data-URL image computes from the outline itself; a
+//     specular-lighting filter draws the soft bevel and the rim lines
+//   · Frosted glass – the tinted iPhone variant: blurred, brightened
+//     wallpaper, a light tint, less refraction, the same bevel
+//   · Flat – solid digits in the clock colour
 
 const BASE_SIZE = 120;          // px at clock scale 1
 const GLYPH_RATIO = 0.73;       // digit height at stretch 1, relative to the size
 const ASPECT = 1.55;            // height : width of a digit at stretch 1
 const SVG_NS = 'http://www.w3.org/2000/svg';
+export const CLOCK_STRETCH_MAX = 3.2;
 export const CLOCK_MATERIALS = Object.freeze(['liquid', 'frosted', 'flat']);
 export const CLOCK_STYLE_DEFAULTS = Object.freeze({
   weight: 600,
@@ -38,123 +46,319 @@ export function sanitizeClockStyle(raw = {}) {
     weight: Math.round(num(raw.weight, CLOCK_STYLE_DEFAULTS.weight, 100, 900) / 50) * 50,
     material: CLOCK_MATERIALS.includes(raw.material) ? raw.material : CLOCK_STYLE_DEFAULTS.material,
     opacity: Math.round(num(raw.opacity, CLOCK_STYLE_DEFAULTS.opacity, 0.15, 1) * 100) / 100,
-    stretch: Math.round(num(raw.stretch, CLOCK_STYLE_DEFAULTS.stretch, 1, 2.2) * 100) / 100
+    stretch: Math.round(num(raw.stretch, CLOCK_STYLE_DEFAULTS.stretch, 1, CLOCK_STRETCH_MAX) * 100) / 100
   };
 }
 
 // ---------------------------------------------------------------------------
-// Glyph geometry
+// Geometry helpers
 // ---------------------------------------------------------------------------
 
+const SUPER = 2.35;             // superellipse exponent of the arcs (2 = ellipse)
+const STEPS_PER_QUARTER = 20;
 const r2 = (n) => Math.round(n * 100) / 100;
 
-/** Small SVG path builder; `map` transforms points (used to turn 6 into 9). */
-function pathBuilder(map = (x, y) => [x, y]) {
-  const out = [];
-  const pt = (x, y) => map(x, y).map(r2).join(' ');
-  return {
-    M(x, y) { out.push(`M${pt(x, y)}`); return this; },
-    L(x, y) { out.push(`L${pt(x, y)}`); return this; },
-    A(rx, ry, sweep, x, y) { out.push(`A${r2(rx)} ${r2(Math.max(0.01, ry))} 0 0 ${sweep} ${pt(x, y)}`); return this; },
-    C(x1, y1, x2, y2, x, y) { out.push(`C${pt(x1, y1)} ${pt(x2, y2)} ${pt(x, y)}`); return this; },
-    Z() { out.push('Z'); return this; },
-    toString() { return out.join(''); }
-  };
+/** Samples a centre line. `map` transforms points (6 → 9). */
+class Centre {
+  constructor(map) {
+    this.map = map || ((x, y) => [x, y]);
+    this.pts = [];
+  }
+
+  add(x, y) {
+    const [X, Y] = this.map(x, y);
+    const last = this.pts[this.pts.length - 1];
+    if (!last || Math.hypot(last[0] - X, last[1] - Y) > 1e-3) this.pts.push([X, Y]);
+    return this;
+  }
+
+  move(x, y) { return this.add(x, y); }
+
+  line(x, y) {
+    // A few intermediate points keep the offset normals stable.
+    const last = this.pts[this.pts.length - 1];
+    if (last) {
+      const [lx, ly] = this.inverse(last);
+      for (let i = 1; i < 4; i += 1) this.add(lx + (x - lx) * i / 4, ly + (y - ly) * i / 4);
+    }
+    return this.add(x, y);
+  }
+
+  /** Superellipse arc; angles in degrees, 0 = right, 90 = down (screen). */
+  arc(cx, cy, rx, ry, a0, a1) {
+    const steps = Math.max(2, Math.ceil(Math.abs(a1 - a0) / 90 * STEPS_PER_QUARTER));
+    const e = 2 / SUPER;
+    for (let i = 0; i <= steps; i += 1) {
+      const t = (a0 + (a1 - a0) * i / steps) * Math.PI / 180;
+      const c = Math.cos(t);
+      const s = Math.sin(t);
+      this.add(cx + rx * Math.sign(c) * Math.abs(c) ** e, cy + ry * Math.sign(s) * Math.abs(s) ** e);
+    }
+    return this;
+  }
+
+  cubic(x1, y1, x2, y2, x, y) {
+    const last = this.inverse(this.pts[this.pts.length - 1]);
+    const [x0, y0] = last;
+    for (let i = 1; i <= 28; i += 1) {
+      const t = i / 28;
+      const u = 1 - t;
+      this.add(
+        u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x,
+        u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y
+      );
+    }
+    return this;
+  }
+
+  inverse(point) {
+    // All maps used here are involutions (identity or 180° rotation).
+    return this.map(point[0], point[1]);
+  }
 }
 
 /**
- * Centre-line path of one character.
- * @returns {{w:number, d?:string, dots?:Array<{cx:number, cy:number, r:number}>}}
+ * Outline of a stroked centre line. Horizontal parts are a little thinner
+ * than vertical stems, like in SF.
+ * Returns an array of rings: [[x, y, roundCorner], …].
+ */
+function strokeOutline(points, S, Sh, { closed = false, start = 'butt', end = 'butt' } = {}) {
+  let pts = points;
+  if (closed && pts.length > 2) {
+    const [a, b] = [pts[0], pts[pts.length - 1]];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-2) pts = pts.slice(0, -1);
+  }
+  const n = pts.length;
+  if (n < 2) return [];
+  const tangents = pts.map((_, i) => {
+    const a = closed ? pts[(i - 1 + n) % n] : pts[Math.max(0, i - 1)];
+    const b = closed ? pts[(i + 1) % n] : pts[Math.min(n - 1, i + 1)];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy) || 1;
+    return [dx / len, dy / len];
+  });
+  const half = (t) => S / 2 - (S - Sh) / 2 * t[0] * t[0];
+  const left = [];
+  const right = [];
+  pts.forEach((p, i) => {
+    const t = tangents[i];
+    const h = half(t);
+    let [x, y] = p;
+    if (!closed && ((i === 0 && start === 'ext') || (i === n - 1 && end === 'ext'))) {
+      const sign = i === 0 ? -1 : 1;
+      x += t[0] * h * sign;
+      y += t[1] * h * sign;
+    }
+    left.push([x - t[1] * h, y + t[0] * h, false]);
+    right.push([x + t[1] * h, y - t[0] * h, false]);
+  });
+  if (closed) return [left, right.reverse()];
+  // 'hidden' = a butt end buried inside another stroke: no rounding.
+  left[0][2] = start === 'butt';
+  right[0][2] = start === 'butt';
+  left[n - 1][2] = end === 'butt';
+  right[n - 1][2] = end === 'butt';
+  return [left.concat(right.reverse())];
+}
+
+const ringArea = (ring) => {
+  let a = 0;
+  for (let i = 0; i < ring.length; i += 1) {
+    const p = ring[i];
+    const q = ring[(i + 1) % ring.length];
+    a += p[0] * q[1] - q[0] * p[1];
+  }
+  return a / 2;
+};
+
+/** SVG path of rings; marked corners get a small rounding of radius `r`. */
+function ringsToPath(rings, r, dx, dy) {
+  let d = '';
+  for (const ring of rings) {
+    const m = ring.length;
+    for (let i = 0; i < m; i += 1) {
+      const p = ring[i];
+      const x = p[0] + dx;
+      const y = p[1] + dy;
+      if (!p[2] || r <= 0) {
+        d += `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`;
+        continue;
+      }
+      const a = ring[(i - 1 + m) % m];
+      const b = ring[(i + 1) % m];
+      const la = Math.hypot(a[0] - p[0], a[1] - p[1]) || 1;
+      const lb = Math.hypot(b[0] - p[0], b[1] - p[1]) || 1;
+      const ra = Math.min(r, la / 2);
+      const rb = Math.min(r, lb / 2);
+      const ax = x + (a[0] - p[0]) / la * ra;
+      const ay = y + (a[1] - p[1]) / la * ra;
+      const bx = x + (b[0] - p[0]) / lb * rb;
+      const by = y + (b[1] - p[1]) / lb * rb;
+      d += `${i ? 'L' : 'M'}${r2(ax)} ${r2(ay)}Q${r2(x)} ${r2(y)} ${r2(bx)} ${r2(by)}`;
+    }
+    d += 'Z';
+  }
+  return d;
+}
+
+// ---------------------------------------------------------------------------
+// Glyphs
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds one character. Coordinates: glyph box [0, w] × [0, H], y down.
+ * @returns {{w:number, pieces:Array<Array>}|null} pieces = arrays of rings
  */
 function glyph(ch, W, H, S) {
-  const xl = S / 2;
-  const xr = W - S / 2;
-  const r = (W - S) / 2;
-  const yT = S / 2;
-  const yB = H - S / 2;
-  const ry = (span) => Math.max(0.5, Math.min(r, span / 2));
-  const p = pathBuilder();
+  const Sh = S * 0.86;           // horizontal stroke thickness
+  const hs = S / 2;
+  const hh = Sh / 2;
+  const xl = hs;
+  const xr = W - hs;
+  const rx = (W - S) / 2;
+  const cx = W / 2;
+  const yT = hh;
+  const yB = H - hh;
+  const cap = (avail, radius = rx) => Math.max(0.5, Math.min(radius * 0.95, avail));
+  const pieces = [];
+  const stroke = (centre, opts) => pieces.push(strokeOutline(centre.pts, S, Sh, opts));
+  const poly = (points, map = (x, y) => [x, y]) => pieces.push([points.map(([x, y, round]) => [...map(x, y), round !== false])]);
+  const rect = (x0, y0, x1, y1, round = true) => poly([[x0, y0, round], [x1, y0, round], [x1, y1, round], [x0, y1, round]]);
 
-  if (ch === ':') {
-    const rc = Math.max(S * 0.6, W * 0.07);
-    return { w: rc * 2, dots: [{ cx: rc, cy: H * 0.29, r: rc }, { cx: rc, cy: H * 0.71, r: rc }] };
+  switch (ch) {
+    case ':': {
+      const r = S * 0.56;
+      for (const cy of [H * 0.29, H * 0.71]) {
+        const ring = [];
+        for (let i = 0; i < 48; i += 1) {
+          const t = i / 48 * Math.PI * 2;
+          ring.push([r + Math.cos(t) * r, cy + Math.sin(t) * r, false]);
+        }
+        pieces.push([ring]);
+      }
+      return { w: r * 2, pieces };
+    }
+    case '0': {
+      const a = cap((yB - yT) / 2);
+      const c = new Centre().move(xl, yT + a).arc(cx, yT + a, rx, a, 180, 360).line(xr, yB - a).arc(cx, yB - a, rx, a, 0, 180).line(xl, yT + a);
+      pieces.push(strokeOutline(c.pts, S, Sh, { closed: true }));
+      return { w: W, pieces };
+    }
+    case '1': {
+      const w = S + W * 0.34;
+      rect(w - S, 0, w, H);
+      // Flag: a parallelogram running down-left from the stem's top corner.
+      const fy = W * 0.2 + H * 0.02;
+      const tv = Sh * 1.12;
+      poly([[w - S * 0.4, 0, false], [w - S, 0, false], [0, fy, true], [0, fy + tv, true], [w - S, tv, false], [w - S * 0.4, tv, false]]);
+      return { w, pieces };
+    }
+    case '2': {
+      const a = cap(H * 0.2);
+      const term = Math.max(yT + a, Math.min(H * 0.25, yT + a + S));
+      const ym = yT + a + Math.max(0, (H - yT - a) * 0.08);
+      const xe = xl + S * 0.15;
+      const ye = H - hh;
+      const c = new Centre().move(xl, term).line(xl, yT + a).arc(cx, yT + a, rx, a, 180, 360).line(xr, ym)
+        .cubic(xr, ym + (ye - ym) * 0.3, xe + (xr - xe) * 0.52, ym + (ye - ym) * 0.52, xe, ye);
+      stroke(c, { start: 'butt', end: 'butt' });
+      rect(0, H - Sh, W, H);
+      return { w: W, pieces };
+    }
+    case '3': {
+      const m = H * 0.455;
+      const xru = xr - W * 0.035;
+      const rxu = (xru - xl) / 2;
+      const a1 = cap((m - yT) / 2, rxu);
+      const rb1 = rxu * 0.85;
+      const b1 = Math.max(0.5, Math.min(rb1 * 0.95, m - yT - a1));
+      const xm = W * 0.36;
+      const top = new Centre().move(xl, Math.max(yT + a1, Math.min(H * 0.23, yT + a1 + S))).line(xl, yT + a1)
+        .arc(xl + rxu, yT + a1, rxu, a1, 180, 360).line(xru, m - b1).arc(xru - rb1, m - b1, rb1, b1, 0, 90).line(xm, m);
+      stroke(top, { start: 'butt', end: 'butt' });
+      const a2 = cap((yB - m) / 2);
+      const rb2 = rx * 0.85;
+      const b2 = Math.max(0.5, Math.min(rb2 * 0.95, yB - a2 - m));
+      const bottom = new Centre().move(xm, m).line(xr - rb2, m).arc(xr - rb2, m + b2, rb2, b2, -90, 0).line(xr, yB - a2)
+        .arc(cx, yB - a2, rx, a2, 0, 180).line(xl, Math.min(yB - a2, Math.max(H * 0.77, yB - a2 - S)));
+      stroke(bottom, { start: 'butt', end: 'butt' });
+      return { w: W, pieces };
+    }
+    case '4': {
+      const xs = W * 0.69;
+      const yb = H * 0.69;
+      rect(xs - hs, 0, xs + hs, H);
+      rect(0, yb - hh, W, yb + hh);
+      const Sd = S * 0.92;
+      let hw = Sd / 2;
+      for (let i = 0; i < 3; i += 1) {
+        const dx = (xs + hs - hw) - hw;
+        hw = Sd / 2 / Math.cos(Math.atan2(dx, yb));
+      }
+      poly([[xs + hs - 2 * hw, 0, true], [xs + hs, 0, true], [2 * hw, yb, false], [0, yb, false]]);
+      return { w: W, pieces };
+    }
+    case '5': {
+      const bowl = H * 0.4 + hh;
+      const a = cap((yB - bowl) / 2);
+      rect(0, 0, W * 0.96, Sh);
+      poly([[0, Sh * 0.5, false], [S, Sh * 0.5, false], [S, bowl + a, false], [0, bowl + a, true]]);
+      const c = new Centre().move(xl, bowl + a).arc(cx, bowl + a, rx, a, 180, 360).line(xr, yB - a)
+        .arc(cx, yB - a, rx, a, 0, 180).line(xl, Math.min(yB - a, Math.max(H * 0.78, yB - a - S)));
+      stroke(c, { start: 'hidden', end: 'butt' });
+      return { w: W, pieces };
+    }
+    case '6':
+    case '9': {
+      // 9 is the 6 turned upside down.
+      const map = ch === '9' ? (x, y) => [W - x, H - y] : undefined;
+      const term = H * 0.29;
+      const a1 = cap(term - yT - Math.min(S * 0.4, H * 0.03));
+      const bowl = H * 0.373 + hh;
+      const a2 = cap((yB - bowl) / 2);
+      const c = new Centre(map).move(xr, Math.max(term, yT + a1)).line(xr, yT + a1).arc(cx, yT + a1, rx, a1, 360, 180)
+        .line(xl, yB - a2).arc(cx, yB - a2, rx, a2, 180, 0).line(xr, bowl + a2).arc(cx, bowl + a2, rx, a2, 0, -180)
+        .line(xl, Math.min(yB - a2, bowl + a2 + S * 0.7));
+      pieces.push(strokeOutline(c.pts, S, Sh, { start: 'butt', end: 'hidden' }));
+      return { w: W, pieces };
+    }
+    case '7': {
+      const w = W * 0.92;
+      let hw = hs;
+      let tan = 0;
+      for (let i = 0; i < 3; i += 1) {
+        const dx = (w - hw) - (hw + w * 0.11);
+        tan = dx / H;
+        hw = hs / Math.cos(Math.atan(tan));
+      }
+      const xt = w - hw;
+      const xb = hw + w * 0.11;
+      poly([[0, 0, true], [w, 0, true], [w - Sh * tan, Sh, false], [0, Sh, true]]);
+      poly([[xt - hw, 0, false], [xt + hw, 0, true], [xb + hw, H, true], [xb - hw, H, true]]);
+      return { w, pieces };
+    }
+    case '8': {
+      const waist = H * 0.455;
+      const rxt = rx - W * 0.035;
+      const at = cap((waist - yT) / 2, rxt);
+      const top = new Centre().move(cx - rxt, yT + at).arc(cx, yT + at, rxt, at, 180, 360).line(cx + rxt, waist - at)
+        .arc(cx, waist - at, rxt, at, 0, 180).line(cx - rxt, yT + at);
+      pieces.push(strokeOutline(top.pts, S, Sh, { closed: true }));
+      const ab = cap((yB - waist) / 2);
+      const bottom = new Centre().move(xl, waist + ab).arc(cx, waist + ab, rx, ab, 180, 360).line(xr, yB - ab)
+        .arc(cx, yB - ab, rx, ab, 0, 180).line(xl, waist + ab);
+      pieces.push(strokeOutline(bottom.pts, S, Sh, { closed: true }));
+      return { w: W, pieces };
+    }
+    default:
+      return null;
   }
-  if (ch === '0') {
-    const a = ry(yB - yT);
-    p.M(xl, yT + a).A(r, a, 1, xr, yT + a).L(xr, yB - a).A(r, a, 1, xl, yB - a).Z();
-    return { w: W, d: String(p) };
-  }
-  if (ch === '1') {
-    const w = Math.max(S * 2.3, W * 0.62);
-    const xs = w - S / 2;
-    p.M(xs, -S).L(xs, H + S).M(xs, S * 0.45).L(S * 0.5, S * 0.45 + H * 0.1);
-    return { w, d: String(p) };
-  }
-  if (ch === '2') {
-    const a = Math.min(r, H * 0.2);
-    const yc = yT + a;
-    const yd = yc + Math.max(S * 0.2, H * 0.1);
-    p.M(xl, yc + Math.min(S * 0.25, H * 0.03)).L(xl, yc).A(r, a, 1, xr, yc).L(xr, yd)
-      .C(xr, yd + (yB - yd) * 0.38, xl, yB - (yB - yd) * 0.42, xl, yB)
-      .M(-S, yB).L(W + S, yB);
-    return { w: W, d: String(p) };
-  }
-  if (ch === '3') {
-    const m = H * 0.47;
-    const aT = ry(m - yT);
-    const yc1 = yT + aT;
-    const rx2 = r * 0.86;
-    const ry2 = Math.max(0.5, Math.min(rx2, m - yc1));
-    const aB = ry(yB - m);
-    const yc2 = yB - aB;
-    const ry3 = Math.max(0.5, Math.min(rx2, yc2 - m));
-    p.M(xl, yc1 + Math.min(S * 0.2, H * 0.02)).L(xl, yc1).A(r, aT, 1, xr, yc1).L(xr, m - ry2).A(rx2, ry2, 1, xr - rx2, m).L(W * 0.34, m)
-      .M(W * 0.34, m).L(xr - rx2, m).A(rx2, ry3, 1, xr, m + ry3).L(xr, yc2).A(r, aB, 1, xl, yc2).L(xl, yc2 - Math.min(S * 0.2, H * 0.02));
-    return { w: W, d: String(p) };
-  }
-  if (ch === '4') {
-    const xs = Math.min(W * 0.7, W - S / 2);
-    const yBar = H * 0.7;
-    p.M(xs, -S).L(xs, H + S).M(xs, S * 0.2).L(S * 0.5, yBar).M(-S, yBar).L(W + S, yBar);
-    return { w: W, d: String(p) };
-  }
-  if (ch === '5') {
-    const bowl = H * 0.38 + S / 2;
-    const a = ry(yB - bowl);
-    p.M(W + S, yT).L(xl, yT).L(xl, bowl + a).A(r, a, 1, xr, bowl + a).L(xr, yB - a).A(r, a, 1, xl, yB - a)
-      .L(xl, yB - a - Math.min(S * 0.2, H * 0.02));
-    return { w: W, d: String(p) };
-  }
-  if (ch === '6' || ch === '9') {
-    // 9 is the 6 turned upside down.
-    const q = ch === '9' ? pathBuilder((x, y) => [W - x, H - y]) : p;
-    const bowl = H * 0.374 + S / 2;
-    const aTop = Math.max(0.5, Math.min(r, H * 0.29 - yT - S * 0.15));
-    const ycT = yT + aTop;
-    const term = Math.max(H * 0.29, ycT + S * 0.15);
-    const a = ry(yB - bowl);
-    q.M(xr, term).L(xr, ycT).A(r, aTop, 0, xl, ycT).L(xl, yB - a).A(r, a, 0, xr, yB - a).L(xr, bowl + a).A(r, a, 0, xl, bowl + a);
-    return { w: W, d: String(q) };
-  }
-  if (ch === '7') {
-    p.M(-S, yT).L(xr, yT).L(W * 0.27, H + S * 2);
-    return { w: W, d: String(p) };
-  }
-  if (ch === '8') {
-    const waist = H * 0.465;
-    const ins = W * 0.045;
-    const a1 = Math.max(0.5, Math.min(r - ins, (waist - yT) / 2));
-    const a2 = ry(yB - waist);
-    p.M(xl + ins, yT + a1).A(r - ins, a1, 1, xr - ins, yT + a1).L(xr - ins, waist - a1).A(r - ins, a1, 1, xl + ins, waist - a1).Z()
-      .M(xl, waist + a2).A(r, a2, 1, xr, waist + a2).L(xr, yB - a2).A(r, a2, 1, xl, yB - a2).Z();
-    return { w: W, d: String(p) };
-  }
-  return null;
 }
 
 /**
  * Lays out a time string. All numbers in px.
- * @returns {{width:number, height:number, pad:number, H:number, S:number, glyphs:Array}}
+ * @returns {{width:number, height:number, pad:number, H:number, S:number, W:number, d:string, dots:Array}}
  */
 export function layoutClock(text, { size = BASE_SIZE, stretch = 1, weight = 600 } = {}) {
   const H1 = size * GLYPH_RATIO;
@@ -163,242 +367,52 @@ export function layoutClock(text, { size = BASE_SIZE, stretch = 1, weight = 600 
   const W = (H1 / ASPECT) * (0.94 + w * 0.12);
   const S = W * (0.07 + w * 0.33);
   const pad = Math.ceil(Math.max(S * 0.9, size * 0.08));
-  const glyphs = [];
+  const corner = S * 0.13;
   let x = 0;
   let previous = null;
+  let d = '';
+  const dots = [];
   for (const ch of String(text || '')) {
     const g = glyph(ch, W, H, S);
     if (!g) continue;
-    if (previous) x += previous === ':' || ch === ':' ? W * 0.135 : W * 0.1;
-    glyphs.push({ ch, x, ...g });
+    if (previous) x += previous === ':' || ch === ':' ? W * 0.135 : W * 0.09;
+    for (const rings of g.pieces) {
+      // Same orientation for every piece, so overlapping pieces unite
+      // under the nonzero fill rule.
+      const area = rings.reduce((sum, ring) => sum + ringArea(ring), 0);
+      const oriented = area < 0 ? rings.map((ring) => ring.slice().reverse()) : rings;
+      d += ringsToPath(oriented, corner, pad + x, pad);
+    }
+    if (ch === ':') dots.push({ x: pad + x + g.w / 2, y: [pad + H * 0.29, pad + H * 0.71], r: g.w / 2 });
     x += g.w;
     previous = ch;
   }
-  return { width: Math.ceil(x + pad * 2), height: Math.ceil(H + pad * 2), pad, H, S, W, glyphs };
-}
-
-/** SVG markup of the shape (strokes + dots), used for the face, shadow and mask. */
-function shapeMarkup(layout, prefix, paint) {
-  const { pad, H, S } = layout;
-  let defs = '';
-  let body = '';
-  layout.glyphs.forEach((g, index) => {
-    const tx = r2(pad + g.x);
-    if (g.d) {
-      defs += `<clipPath id="${prefix}${index}"><rect x="0" y="0" width="${r2(g.w)}" height="${r2(H)}"/></clipPath>`;
-      body += `<g transform="translate(${tx} ${pad})" clip-path="url(#${prefix}${index})"><path d="${g.d}" fill="none" stroke="${paint}" stroke-width="${r2(S)}" stroke-linejoin="miter" stroke-miterlimit="10"/></g>`;
-    }
-    (g.dots || []).forEach((dot) => {
-      body += `<circle cx="${r2(pad + g.x + dot.cx)}" cy="${r2(pad + dot.cy)}" r="${r2(dot.r)}" fill="${paint}"/>`;
-    });
-  });
-  return { defs, body };
-}
-
-// ---------------------------------------------------------------------------
-// Glass maps: distance field → refraction map + rim light
-// ---------------------------------------------------------------------------
-
-const INF = 1e20;
-
-/** Felzenszwalb & Huttenlocher 1-D squared distance transform. */
-function edt1d(f, n, d, v, z) {
-  let k = 0;
-  v[0] = 0;
-  z[0] = -INF;
-  z[1] = INF;
-  for (let q = 1; q < n; q += 1) {
-    let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
-    while (s <= z[k]) {
-      k -= 1;
-      s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
-    }
-    k += 1;
-    v[k] = q;
-    z[k] = s;
-    z[k + 1] = INF;
-  }
-  k = 0;
-  for (let q = 0; q < n; q += 1) {
-    while (z[k + 1] < q) k += 1;
-    d[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
-  }
-}
-
-/** Distance (px) from every inside pixel to the nearest outside pixel. */
-function distanceField(alpha, w, h) {
-  const grid = new Float64Array(w * h);
-  for (let i = 0; i < w * h; i += 1) grid[i] = alpha[i] > 127 ? INF : 0;
-  const n = Math.max(w, h);
-  const f = new Float64Array(n);
-  const d = new Float64Array(n);
-  const v = new Int32Array(n);
-  const z = new Float64Array(n + 1);
-  for (let x = 0; x < w; x += 1) {
-    for (let y = 0; y < h; y += 1) f[y] = grid[y * w + x];
-    edt1d(f, h, d, v, z);
-    for (let y = 0; y < h; y += 1) grid[y * w + x] = d[y];
-  }
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) f[x] = grid[y * w + x];
-    edt1d(f, w, d, v, z);
-    for (let x = 0; x < w; x += 1) grid[y * w + x] = d[x];
-  }
-  const out = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i += 1) {
-    // Sub-pixel edge from the antialiased coverage.
-    out[i] = grid[i] > 0 ? Math.sqrt(grid[i]) - 0.5 + alpha[i] / 255 * 0.5 : alpha[i] / 255 * 0.5;
-  }
-  return out;
-}
-
-function blur3(src, w, h, passes = 2) {
-  let a = src;
-  let b = new Float32Array(w * h);
-  for (let p = 0; p < passes; p += 1) {
-    for (let y = 0; y < h; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        const i = y * w + x;
-        b[i] = (a[i] * 2 + (x > 0 ? a[i - 1] : a[i]) + (x < w - 1 ? a[i + 1] : a[i])) / 4;
-      }
-    }
-    for (let y = 0; y < h; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        const i = y * w + x;
-        a[i] = (b[i] * 2 + (y > 0 ? b[i - w] : b[i]) + (y < h - 1 ? b[i + w] : b[i])) / 4;
-      }
-    }
-  }
-  return a;
+  return { width: Math.ceil(x + pad * 2), height: Math.ceil(H + pad * 2), pad, H, S, W, d, dots };
 }
 
 /**
- * Builds the refraction map and the rim-light image for a layout.
- * Returns '' strings when the canvas is unavailable (then the clock falls
- * back to plain frosted glass).
+ * Displacement map as an SVG image: the image blurs its own outline into a
+ * rounded height field and turns the slope into R (x) and G (y).
  */
-function glassMaps(layout, k, rimStrength) {
-  try {
-    if (typeof Path2D === 'undefined') return null;
-    const w = Math.max(2, Math.round(layout.width * k));
-    const h = Math.max(2, Math.round(layout.height * k));
-    // The distance field is computed at twice the resolution and averaged
-    // down; otherwise shallow edges come out in 1-px steps (fine stripes).
-    const ss = w * h <= 900000 ? 2 : 1;
-    const W2 = w * ss;
-    const H2 = h * ss;
-    const canvas = document.createElement('canvas');
-    canvas.width = W2;
-    canvas.height = H2;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return null;
-    const { pad, H, S } = layout;
-    ctx.scale(k * ss, k * ss);
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = S;
-    ctx.lineJoin = 'miter';
-    ctx.miterLimit = 10;
-    for (const g of layout.glyphs) {
-      if (g.d) {
-        ctx.save();
-        ctx.translate(pad + g.x, pad);
-        ctx.beginPath();
-        ctx.rect(0, 0, g.w, H);
-        ctx.clip();
-        ctx.stroke(new Path2D(g.d));
-        ctx.restore();
-      }
-      for (const dot of g.dots || []) {
-        ctx.beginPath();
-        ctx.arc(pad + g.x + dot.cx, pad + dot.cy, dot.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    const pixels = ctx.getImageData(0, 0, W2, H2).data;
-    const alphaHi = new Uint8ClampedArray(W2 * H2);
-    for (let i = 0; i < W2 * H2; i += 1) alphaHi[i] = pixels[i * 4 + 3];
-    const fieldHi = distanceField(alphaHi, W2, H2);
-    const alpha = new Uint8ClampedArray(w * h);
-    let field = new Float32Array(w * h);
-    const n = ss * ss;
-    for (let y = 0; y < h; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        let a = 0;
-        let f = 0;
-        for (let dy = 0; dy < ss; dy += 1) {
-          for (let dx = 0; dx < ss; dx += 1) {
-            const i = (y * ss + dy) * W2 + x * ss + dx;
-            a += alphaHi[i];
-            f += fieldHi[i];
-          }
-        }
-        alpha[y * w + x] = a / n;
-        field[y * w + x] = f / n / ss;
-      }
-    }
-    field = blur3(field, w, h, 2);
-    canvas.width = w;
-    canvas.height = h;
-
-    const bezel = Math.max(2, S * k * 0.46);   // width of the rounded rim
-    const edgeW = Math.max(0.9, k * 0.85);     // thin specular edge
-    const light = [-0.42, -0.91];               // towards the light: top, a bit left
-    const map = ctx.createImageData(w, h);
-    const rim = ctx.createImageData(w, h);
-    const m = map.data;
-    const o = rim.data;
-    const at = (x, y) => field[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))];
-    for (let y = 0; y < h; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        const i = y * w + x;
-        const j = i * 4;
-        m[j + 2] = 128;
-        m[j + 3] = 255;
-        const e = field[i];
-        if (alpha[i] < 4 || e <= 0) {
-          m[j] = 128;
-          m[j + 1] = 128;
-          continue;
-        }
-        // Sobel-style gradient over ±2 px: smooth normals without streaks.
-        let gx = (at(x + 2, y) - at(x - 2, y)) * 2 + (at(x + 2, y - 1) - at(x - 2, y - 1)) + (at(x + 2, y + 1) - at(x - 2, y + 1));
-        let gy = (at(x, y + 2) - at(x, y - 2)) * 2 + (at(x - 1, y + 2) - at(x - 1, y - 2)) + (at(x + 1, y + 2) - at(x + 1, y - 2));
-        const len = Math.hypot(gx, gy);
-        if (len > 1e-4) { gx /= len; gy /= len; } else { gx = 0; gy = 0; }
-        // Convex squircle rim: slope → how far the view ray bends.
-        const t = Math.min(1, e / bezel);
-        const u = 1 - t;
-        const slope = t >= 1 ? 0 : (u * u * u) / Math.pow(Math.max(1e-4, 1 - u * u * u * u), 0.75) * 0.55;
-        const bend = slope / Math.sqrt(1 + slope * slope);
-        m[j] = Math.round(128 + 127 * bend * gx);
-        m[j + 1] = Math.round(128 + 127 * bend * gy);
-
-        // Rim light. Outward normal = −gradient.
-        const facing = -(gx * light[0] + gy * light[1]);
-        const cover = alpha[i] / 255;
-        const edge = Math.max(0, 1 - e / edgeW) * cover;
-        const band = t < 1 ? u * u : 0;
-        let white = edge * (0.32 + 0.6 * Math.max(0, facing) + 0.22 * Math.max(0, -facing))
-          + band * 0.34 * Math.pow(Math.max(0, facing), 3)
-          + band * band * 0.12 * Math.pow(Math.max(0, -facing), 2);
-        let black = band * (1 - edge) * 0.2 * Math.pow(Math.max(0, -facing), 1.6);
-        white = Math.min(1, white * rimStrength);
-        black = Math.min(1, black * rimStrength);
-        const a = white + black * (1 - white);
-        o[j] = o[j + 1] = o[j + 2] = a > 0 ? Math.round(255 * white / a) : 0;
-        o[j + 3] = Math.round(a * 255);
-      }
-    }
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.putImageData(map, 0, 0);
-    const mapUrl = canvas.toDataURL('image/png');
-    ctx.putImageData(rim, 0, 0);
-    const rimUrl = canvas.toDataURL('image/png');
-    return { map: mapUrl, rim: rimUrl };
-  } catch {
-    return null;
-  }
+function refractionMap(layout) {
+  const { width, height, d, S } = layout;
+  const sigma = Math.max(1.2, S * 0.3);
+  const k = r2(0.375 * sigma * 1.25);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
+    + `<filter id="n" x="0" y="0" width="${width}" height="${height}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">`
+    + '<feFlood flood-color="#000" result="bg"/><feComposite in="SourceGraphic" in2="bg" result="s"/>'
+    + '<feColorMatrix in="s" type="matrix" values="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1" result="a"/>'
+    + `<feGaussianBlur in="a" stdDeviation="${r2(sigma)}" result="h"/>`
+    + '<feOffset in="h" dx="-1.5" result="l"/><feOffset in="h" dx="1.5" result="r"/>'
+    + '<feOffset in="h" dy="-1.5" result="u"/><feOffset in="h" dy="1.5" result="o"/>'
+    + `<feComposite in="l" in2="r" operator="arithmetic" k2="${k}" k3="-${k}" k4="0.5" result="gx"/>`
+    + `<feComposite in="u" in2="o" operator="arithmetic" k2="${k}" k3="-${k}" k4="0.5" result="gy"/>`
+    + '<feColorMatrix in="gx" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 .5 0 0 0 0 1" result="x"/>'
+    + '<feColorMatrix in="gy" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 1" result="y"/>'
+    + '<feComposite in="x" in2="y" operator="arithmetic" k2="1" k3="1" result="m"/>'
+    + `<feGaussianBlur in="m" stdDeviation="${r2(Math.max(0.8, S * 0.05))}"/></filter>`
+    + `<g filter="url(#n)"><rect width="${width}" height="${height}" fill="none"/><path fill="#fff" d="${d}"/></g></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -417,6 +431,10 @@ function svg(tag, attrs = {}) {
   return node;
 }
 
+const setAttrs = (node, attrs) => {
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+};
+
 /**
  * @param {HTMLElement} host  Element that receives the clock.
  */
@@ -429,64 +447,70 @@ export function createGlassClock(host) {
   const art = svg('svg', { class: 'cg-svg', 'aria-hidden': 'true' });
   const defs = svg('defs');
 
-  // Refraction for the backdrop (used through backdrop-filter: url(#…)).
-  const refract = svg('filter', { id: `${id}-refract`, x: '0', y: '0', width: '100%', height: '100%', filterUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' });
-  const mapImage = svg('feImage', { result: 'map', x: '0', y: '0', preserveAspectRatio: 'none' });
-  const displace = svg('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', scale: '0', xChannelSelector: 'R', yChannelSelector: 'G' });
-  refract.append(mapImage, displace);
+  const shape = svg('path', { id: `${id}-shape`, 'clip-rule': 'nonzero' });
+  const clip = svg('clipPath', { id: `${id}-clip` });
+  clip.append(svg('use', { href: `#${shape.id}` }));
 
-  // A soft shadow under the glass – only outside the digits.
+  // Refraction (backdrop-filter: url(#…-refract)).
+  const refract = svg('filter', { id: `${id}-refract`, x: 0, y: 0, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' });
+  const mapImage = svg('feImage', { result: 'map', x: 0, y: 0, preserveAspectRatio: 'none' });
+  const displace = svg('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', scale: 0, xChannelSelector: 'R', yChannelSelector: 'G', result: 'bent' });
+  const soften = svg('feGaussianBlur', { in: 'bent', stdDeviation: 0.6 });
+  refract.append(mapImage, displace, soften);
+
+  // Bevel of a rounded glass rod, built from shifted soft copies of the
+  // outline (smooth, no lighting-filter grain): a bright band along the
+  // edges facing the light (top left), a weaker one on the far side, a fine
+  // rim line and the thin inner contour line of the iPhone glass digits.
+  const bevel = svg('filter', { id: `${id}-bevel`, x: 0, y: 0, filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse', 'color-interpolation-filters': 'sRGB' });
+  const bevelBlur = svg('feGaussianBlur', { in: 'SourceAlpha', result: 'soft' });
+  const offA = svg('feOffset', { in: 'soft', result: 'oa' });
+  const offB = svg('feOffset', { in: 'soft', result: 'ob' });
+  const rimErode = svg('feMorphology', { in: 'SourceAlpha', operator: 'erode', result: 'e0' });
+  const lineErode1 = svg('feMorphology', { in: 'SourceAlpha', operator: 'erode', result: 'e1' });
+  const lineErode2 = svg('feMorphology', { in: 'SourceAlpha', operator: 'erode', result: 'e2' });
+  const lineBlur = svg('feGaussianBlur', { in: 'line0', result: 'line' });
+  const mix = svg('feComposite', { in: 'hi', in2: 'edges', operator: 'arithmetic', k2: 1, k3: 1, result: 'light' });
+  const hiMix = svg('feComposite', { in: 'ha', in2: 'hb', operator: 'arithmetic', k2: 1, k3: 0.45, result: 'hi' });
+  const edgeMix = svg('feComposite', { in: 'ring', in2: 'line', operator: 'arithmetic', k2: 1, k3: 0.6, result: 'edges' });
+  const bevelFlood = svg('feFlood', { 'flood-color': '#fff', result: 'white' });
+  bevel.append(
+    bevelBlur, offA, offB,
+    svg('feComposite', { in: 'SourceAlpha', in2: 'oa', operator: 'out', result: 'ha' }),
+    svg('feComposite', { in: 'SourceAlpha', in2: 'ob', operator: 'out', result: 'hb' }),
+    hiMix,
+    rimErode,
+    svg('feComposite', { in: 'SourceAlpha', in2: 'e0', operator: 'out', result: 'ring' }),
+    lineErode1, lineErode2,
+    svg('feComposite', { in: 'e1', in2: 'e2', operator: 'out', result: 'line0' }),
+    lineBlur,
+    edgeMix,
+    mix,
+    bevelFlood,
+    svg('feComposite', { in: 'white', in2: 'light', operator: 'in' })
+  );
+
+  // Soft shadow under the glass – only outside the digits.
   const shadowFilter = svg('filter', { id: `${id}-shadow`, x: '-20%', y: '-20%', width: '140%', height: '150%' });
-  shadowFilter.innerHTML = '<feGaussianBlur in="SourceAlpha" stdDeviation="5"/><feOffset dy="4" result="b"/><feFlood flood-color="#000"/><feComposite in2="b" operator="in" result="s"/><feComposite in="s" in2="SourceAlpha" operator="out"/>';
+  const shadowBlur = svg('feGaussianBlur', { in: 'SourceAlpha' });
+  const shadowOffset = svg('feOffset', { result: 'b' });
+  shadowFilter.append(shadowBlur, shadowOffset,
+    svg('feFlood', { 'flood-color': '#000' }),
+    svg('feComposite', { in2: 'b', operator: 'in', result: 's' }),
+    svg('feComposite', { in: 's', in2: 'SourceAlpha', operator: 'out' }));
 
-  const clips = svg('g');
-  defs.append(refract, shadowFilter, clips);
-  const shadow = svg('g', { class: 'cg-shadow', filter: `url(#${id}-shadow)` });
-  const face = svg('g', { class: 'cg-face' });
-  const rimImage = svg('image', { class: 'cg-rim', x: '0', y: '0', preserveAspectRatio: 'none' });
-  art.append(defs, shadow, face, rimImage);
+  defs.append(shape, clip, refract, bevel, shadowFilter);
+  const shadow = svg('use', { class: 'cg-shadow', href: `#${shape.id}`, filter: `url(#${id}-shadow)` });
+  const face = svg('use', { class: 'cg-face', href: `#${shape.id}` });
+  const rim = svg('use', { class: 'cg-rim', href: `#${shape.id}`, filter: `url(#${id}-bevel)` });
+  art.append(defs, shadow, face, rim);
   time.append(backdrop, art);
   root.append(date, time);
   host.replaceChildren(root);
+  backdrop.style.clipPath = `url(#${id}-clip)`;
 
   let last = '';
   let lastShape = '';
-  let lastMaps = '';
-  let mapsReady = false;
-  let mapTimer = 0;
-
-  function applyBackdrop(material, S) {
-    if (material === 'flat') {
-      backdrop.hidden = true;
-      return;
-    }
-    backdrop.hidden = false;
-    const strength = material === 'liquid' ? 1 : 0.45;
-    displace.setAttribute('scale', String(Math.round(S * 1.15 * strength)));
-    let filter;
-    if (material === 'liquid') {
-      filter = mapsReady ? `url(#${id}-refract) brightness(1.07) saturate(1.05)` : 'blur(6px) saturate(1.5) brightness(1.18)';
-    } else {
-      filter = mapsReady ? `blur(7px) url(#${id}-refract) saturate(1.5) brightness(1.16)` : 'blur(9px) saturate(1.5) brightness(1.18)';
-    }
-    backdrop.style.backdropFilter = filter;
-    backdrop.style.webkitBackdropFilter = filter;
-  }
-
-  function buildMaps(layout, material, opacity) {
-    const k = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-    const rimStrength = (material === 'liquid' ? 1 : 0.75) * (0.45 + 0.55 * opacity);
-    const maps = glassMaps(layout, k, rimStrength);
-    mapsReady = !!maps;
-    if (maps) {
-      mapImage.setAttribute('href', maps.map);
-      rimImage.setAttribute('href', maps.rim);
-      rimImage.hidden = false;
-    } else {
-      rimImage.removeAttribute('href');
-    }
-    applyBackdrop(material, layout.S);
-  }
 
   /**
    * @param {object} o
@@ -495,7 +519,7 @@ export function createGlassClock(host) {
    * @param {number} o.weight  100–900
    * @param {string} o.material liquid | frosted | flat
    * @param {number} o.opacity 0.15–1
-   * @param {number} o.stretch 1–2.2 (taller digits, same width)
+   * @param {number} o.stretch 1–3.2 (taller digits, same width)
    * @param {string} o.color   clock colour (flat material, date)
    * @param {number} [o.scale] size factor (1 = 120 px)
    */
@@ -504,74 +528,69 @@ export function createGlassClock(host) {
     const key = JSON.stringify([o.time, o.date, style, o.color, o.scale]);
     if (key === last) return;
     last = key;
-    const size = Math.round(BASE_SIZE * Math.min(4, Math.max(0.4, Number(o.scale) || 1)));
-    const layout = layoutClock(o.time || '', { size, stretch: style.stretch, weight: style.weight });
-    const { width, height, S } = layout;
+    const size = BASE_SIZE * Math.min(4, Math.max(0.4, Number(o.scale) || 1));
     const material = style.material;
     const color = o.color || '#f4f4f7';
+    const opacity = style.opacity;
+
+    const shapeKey = JSON.stringify([o.time, size, style.stretch, style.weight]);
+    const layout = layoutClock(o.time || '', { size, stretch: style.stretch, weight: style.weight });
+    const { width, height, S } = layout;
+    if (shapeKey !== lastShape) {
+      lastShape = shapeKey;
+      shape.setAttribute('d', layout.d);
+      time.style.width = `${width}px`;
+      time.style.height = `${height}px`;
+      setAttrs(art, { width, height, viewBox: `0 0 ${width} ${height}` });
+      for (const node of [refract, bevel, mapImage]) setAttrs(node, { width, height });
+      mapImage.setAttribute('href', refractionMap(layout));
+      const off = Math.max(0.8, S * 0.11);
+      bevelBlur.setAttribute('stdDeviation', r2(Math.max(0.7, S * 0.1)));
+      setAttrs(offA, { dx: r2(off), dy: r2(off * 1.25) });
+      setAttrs(offB, { dx: r2(-off * 0.8), dy: r2(-off) });
+      rimErode.setAttribute('radius', r2(Math.max(0.55, S * 0.03)));
+      const inset = Math.max(1.4, S * 0.085);
+      lineErode1.setAttribute('radius', r2(inset));
+      lineErode2.setAttribute('radius', r2(inset + Math.max(0.6, S * 0.03)));
+      lineBlur.setAttribute('stdDeviation', r2(Math.max(0.35, S * 0.012)));
+      shadowBlur.setAttribute('stdDeviation', r2(Math.max(2, S * 0.35)));
+      shadowOffset.setAttribute('dy', r2(Math.max(1.5, S * 0.22)));
+    }
 
     root.dataset.material = material;
-    root.style.setProperty('--cg-size', `${size}px`);
+    root.style.setProperty('--cg-size', `${r2(size)}px`);
     root.style.setProperty('--cg-color', color);
-    root.style.setProperty('--cg-opacity', String(style.opacity));
+    root.style.setProperty('--cg-opacity', String(opacity));
     root.style.setProperty('--cg-weight', String(style.weight));
     root.style.setProperty('--cg-pad', `${layout.pad}px`);
     date.textContent = o.date || '';
-    time.style.width = `${width}px`;
-    time.style.height = `${height}px`;
-    art.setAttribute('width', String(width));
-    art.setAttribute('height', String(height));
-    art.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    for (const node of [mapImage, rimImage, refract]) {
-      node.setAttribute('width', String(width));
-      node.setAttribute('height', String(height));
-    }
 
-    const shapeKey = JSON.stringify([o.time, size, style.stretch, style.weight]);
-    if (shapeKey !== lastShape) {
-      lastShape = shapeKey;
-      const solid = shapeMarkup(layout, `${id}-c`, '#000');
-      clips.innerHTML = solid.defs;
-      shadow.innerHTML = solid.body;
-      face.innerHTML = shapeMarkup(layout, `${id}-c`, 'currentColor').body;
-      // The backdrop shows the wallpaper only inside the digits.
-      const mask = shapeMarkup(layout, 'm', '#fff');
-      const url = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs>${mask.defs}</defs>${mask.body}</svg>`)}")`;
-      backdrop.style.maskImage = url;
-      backdrop.style.webkitMaskImage = url;
-      backdrop.style.maskSize = '100% 100%';
-      backdrop.style.webkitMaskSize = '100% 100%';
+    // Material
+    const glass = material !== 'flat';
+    backdrop.hidden = !glass;
+    rim.style.display = glass ? '' : 'none';
+    if (glass) {
+      const liquid = material === 'liquid';
+      displace.setAttribute('scale', r2(S * (liquid ? 1.25 : 0.55)));
+      const filter = liquid
+        ? `url(#${id}-refract) brightness(1.06) saturate(1.1)`
+        : `blur(${r2(Math.max(4, S * 0.5))}px) url(#${id}-refract) brightness(1.18) saturate(1.45)`;
+      backdrop.style.backdropFilter = filter;
+      backdrop.style.webkitBackdropFilter = filter;
+      const strength = 0.45 + 0.55 * opacity;
+      setAttrs(hiMix, { k2: r2((liquid ? 0.4 : 0.3) * strength), k3: r2((liquid ? 0.16 : 0.1) * strength) });
+      setAttrs(edgeMix, { k2: r2((liquid ? 0.32 : 0.3) * strength), k3: r2((liquid ? 0.26 : 0.12) * strength) });
     }
-
-    // Face tint per material.
-    const tint = material === 'flat' ? style.opacity : material === 'frosted' ? 0.14 + 0.3 * style.opacity : 0.015 + 0.05 * style.opacity;
-    face.style.color = material === 'flat' ? color : '#ffffff';
-    face.style.opacity = String(tint);
-    shadow.style.opacity = String(material === 'flat' ? 0.26 : material === 'frosted' ? 0.16 : 0.1);
-
-    if (material === 'flat') {
-      clearTimeout(mapTimer);
-      rimImage.hidden = true;
-      backdrop.hidden = true;
-      return;
-    }
-    rimImage.hidden = !mapsReady;
-    applyBackdrop(material, S);
-    // The maps take a moment to compute; while the clock is being dragged
-    // or stretched they follow shortly after the outline.
-    const mapsKey = JSON.stringify([shapeKey, material, style.opacity, window.devicePixelRatio || 1]);
-    if (mapsKey !== lastMaps) {
-      clearTimeout(mapTimer);
-      const run = () => { lastMaps = mapsKey; buildMaps(layout, material, style.opacity); };
-      if (!lastMaps || o.immediate) run();
-      else mapTimer = setTimeout(run, 90);
-    }
+    const tint = material === 'flat' ? opacity : material === 'frosted' ? 0.16 + 0.3 * opacity : 0.02 + 0.06 * opacity;
+    face.style.fill = material === 'flat' ? color : '#ffffff';
+    face.style.opacity = String(r2(tint));
+    shadow.style.opacity = String(material === 'flat' ? 0.24 : material === 'frosted' ? 0.14 : 0.1);
   }
 
   return {
     element: root,
     update,
-    refresh() { last = ''; lastShape = ''; lastMaps = ''; },
-    destroy() { clearTimeout(mapTimer); root.remove(); }
+    refresh() { last = ''; lastShape = ''; },
+    destroy() { root.remove(); }
   };
 }

@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.6.0
+# Browser acceptance · Hush 2.6.1
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -57,9 +57,11 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 ## iPhone clock
 
 - [ ] Settings → Uhr-Stil → iPhone replaces the clock with big lock-screen numerals (no leading zero) and the short date (e.g. "Mo. 29. Nov.") just above. The own-font options disappear; Material (Liquid Glass, Milchglas, Flach), Dicke (Ultradünn–Schwarz), Uhr-Transparenz (0–85 %) and Höhe appear.
-- [ ] **Height like on the iPhone:** pulling the bottom grip makes the digits taller and narrower *in their shape* – the straight strokes grow, the curves of 0/6/8/9 stay round, the stroke width stays the same and the two colon dots stay perfectly round (they only move apart). Nothing looks squashed or stretched like an image. The weight (Dicke) changes the stroke thickness.
-- [ ] Liquid Glass is almost clear: the wallpaper is bent at the rounded edges of every stroke (a red hill behind the digits shows a bright, curved rim), with a thin light top edge and a soft shade at the bottom; frosted glass blurs and lightens the wallpaper like the tinted iPhone variant; flat is plain colour. Transparency changes all three live.
-- [ ] Editor: in iPhone style the clock gets a thin, light, rounded frame like the iPhone lock-screen editor, a grip on the right (width/size) and at the bottom (height). Height stops at 220 %, roughly the tallest iPhone setting. The Editor bar has the material buttons and the height slider.
+- [ ] **Digit shapes like the iPhone (SF tall numerals):** squarish, softly rounded arcs (0, 6, 8, 9), flat-cut terminals with slightly rounded corners (6, 7, 2, 3, 5), slightly thinner horizontals, round colon dots. Nothing looks angular or pixelated – also at 4× size.
+- [ ] **Height like on the iPhone:** pulling the bottom grip makes the digits taller – the straight strokes grow, the arcs stay round, the stroke width stays the same and the two colon dots stay perfectly round (they only move apart, at 29 % / 71 %). Height goes up to 320 %.
+- [ ] **Live:** while dragging the bottom grip or the right grip, the digits *and* the glass (refraction, edge light) follow every mouse movement immediately – no jump or re-render after releasing.
+- [ ] Liquid Glass is almost clear: the wallpaper is bent across each stroke like through a glass rod (a red hill behind the digits appears shifted inside them), with a soft light edge top-left, a fine rim line and the thin inner contour line. Frosted glass = the tinted iPhone look: lavender, blurred wallpaper, colours of the wallpaper shine through. Flat is plain colour. Transparency changes all three live.
+- [ ] Editor: in iPhone style the clock gets a thin, light, rounded frame like the iPhone lock-screen editor, a grip on the right (size) and at the bottom (height). The Editor bar has the material buttons and the height slider (100–320 %).
 - [ ] Switching back to Klassisch restores the previous clock and font exactly.
 
 ## Hush Spaces

@@ -17,7 +17,7 @@ import { createAudioFeed } from './player/audio-feed.js';
 import { createFxStore } from './player/fx.js';
 import { createMusicWidgets, musicWidgetMarkup, sanitizeMusicWidgetData, MUSIC_WIDGET_SIZE, MUSIC_WIDGET_SIMPLE_SIZE, MUSIC_WIDGET_MIN } from './player/widget.js';
 import { createRecentStore } from './player/recent.js';
-import { createGlassClock, sanitizeClockStyle, CLOCK_STYLE_DEFAULTS } from './clock-glass.js';
+import { createGlassClock, sanitizeClockStyle, CLOCK_STYLE_DEFAULTS, CLOCK_STRETCH_MAX as GLASS_STRETCH_MAX } from './clock-glass.js';
 import { publishWebDock, readWebDockPrefs, writeWebDockPrefs, onWebDockPrefsChange } from './webdock/bridge.js';
 
 // Free space kept around the icon grid. Only the edge that holds the dock
@@ -365,7 +365,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.6.1';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -4352,7 +4352,7 @@ async function handleCustomFontFile(file) {
 const CLOCK_WEIGHT_NAMES = Object.freeze({
   100: 'Ultradünn', 200: 'Dünn', 300: 'Leicht', 400: 'Normal', 500: 'Mittel', 600: 'Halbfett', 700: 'Fett', 800: 'Extrafett', 900: 'Schwarz'
 });
-const CLOCK_STRETCH_MAX = 2.2;
+const CLOCK_STRETCH_MAX = GLASS_STRETCH_MAX;
 
 function clockWeightLabel(weight) {
   const named = CLOCK_WEIGHT_NAMES[Math.round(weight / 100) * 100] || '';
