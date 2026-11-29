@@ -16,6 +16,7 @@
   <div class="wallpaper-tint" aria-hidden="true"></div>
   <div class="wallpaper-vignette" aria-hidden="true"></div>
   <canvas class="ambient-canvas" id="ambientCanvas" aria-hidden="true"></canvas>
+  <canvas class="music-canvas" id="musicCanvas" aria-hidden="true"></canvas>
 
   <div class="desktop-shell" id="app">
     <div class="clock-display" id="clockDisplay" role="button" tabindex="0" aria-label="Suche öffnen" title="Suche öffnen" aria-keyshortcuts="Space" data-shortcut="Space">
@@ -225,6 +226,36 @@
           <div class="settings-line settings-line--slider">
             <div class="settings-line__text"><strong>Zuletzt besuchte Websites</strong><small id="setRecentsValue">8 Apps</small></div>
             <input type="range" id="setRecents" min="4" max="12" value="8">
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h3>Musik</h3>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Player im Dock</strong><small>YouTube, YouTube Music, Spotify, SoundCloud oder Audiodateien</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setPlayerEnabled" checked><span></span></label>
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Visuelle Effekte</strong><small>Bewegen sich im Takt der Musik</small></div>
+            <select id="setPlayerVisuals" class="settings-select" aria-label="Visuelle Effekte">
+              <option value="aurora">Polarlicht</option>
+              <option value="pulse">Puls</option>
+              <option value="embers">Glühwürmchen</option>
+              <option value="horizon">Horizont</option>
+              <option value="off">Aus</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h3>Dock auf Websites</h3>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Auf allen Websites zeigen</strong><small>Das Dock erscheint unten auf jeder Seite</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setWebDock" checked><span></span></label>
+          </div>
+          <div class="settings-line settings-line--stack">
+            <div class="settings-line__text"><strong>Ausgeblendete Websites</strong><small>Hier wieder einblenden</small></div>
+            <div class="webdock-blocked" id="webDockBlocked"></div>
           </div>
         </section>
 

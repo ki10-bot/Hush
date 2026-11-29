@@ -7,9 +7,13 @@ import {
 } from './util.js';
 import {
   applyTheme, initClock, initAmbient, showContextMenu, hideContextMenu,
-  showDockTooltip, hideDockTooltip, bounce
+  showDockTooltip, hideDockTooltip, bounce, prefersReducedMotion
 } from './ui.js';
 import { startI18n, t, locale } from './i18n.js';
+import { createPlayerClient, playerView } from './player/client.js';
+import { createPlayerPanel } from './player/panel.js';
+import { createMusicVisuals, VISUAL_MODES } from './player/visuals.js';
+import { publishWebDock, readWebDockPrefs, writeWebDockPrefs, onWebDockPrefsChange } from './webdock/bridge.js';
 
 const GRID_MARGIN_X = 34;
 const GRID_MARGIN_Y = 96;
@@ -76,7 +80,9 @@ const DEFAULT_SETTINGS = {
   wallpaperPackOnReload: true,
   wallpaperIndexByTheme: {},
   widgetsEnabled: true,
-  settingsVersion: 12
+  playerEnabled: true,
+  playerVisuals: 'aurora',
+  settingsVersion: 13
 };
 
 const FONT_STACKS = {
@@ -343,7 +349,8 @@ const BUILTIN_ITEMS = {
   'app:finder': { id: 'app:finder', kind: 'app', app: 'finder', title: 'Ablage' },
   'app:settings': { id: 'app:settings', kind: 'app', app: 'settings', title: 'Darstellung' },
   'app:widgets': { id: 'app:widgets', kind: 'app', app: 'widgets', title: 'Widgets' },
-  'app:spaces': { id: 'app:spaces', kind: 'app', app: 'spaces', title: 'Spaces' }
+  'app:spaces': { id: 'app:spaces', kind: 'app', app: 'spaces', title: 'Spaces' },
+  'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
 const APP_VERSION = '2.1.3';
@@ -991,7 +998,7 @@ function hideDock(immediate = false) {
 }
 
 function syncDockVisibility() {
-  if (!state.settings.dockAutoHide || state.displayEditor.open || drag.active || drag.pending) {
+  if (!state.settings.dockAutoHide || state.displayEditor.open || drag.active || drag.pending || player.panel?.isOpen()) {
     showDock();
     return;
   }
@@ -1000,7 +1007,7 @@ function syncDockVisibility() {
 
 function onDockEdgeMove(event) {
   if (!state.settings.dockAutoHide) return;
-  if (state.displayEditor.open || drag.active || drag.pending) {
+  if (state.displayEditor.open || drag.active || drag.pending || player.panel?.isOpen()) {
     showDock();
     return;
   }
@@ -1121,7 +1128,9 @@ function sanitizeSettings(raw = {}) {
     wallpaperIndexByTheme: raw.wallpaperIndexByTheme && typeof raw.wallpaperIndexByTheme === 'object' ? raw.wallpaperIndexByTheme : {},
     wallpaperPackActive: raw.wallpaperPackActive === true && wallpaperPackCount > 0,
     widgetsEnabled: raw.widgetsEnabled !== false,
-    settingsVersion: 12
+    playerEnabled: raw.playerEnabled !== false,
+    playerVisuals: VISUAL_MODES.includes(raw.playerVisuals) ? raw.playerVisuals : 'aurora',
+    settingsVersion: 13
   };
 }
 
@@ -1294,6 +1303,7 @@ function syncSettingsUI() {
   syncWidgetsPane();
   renderSpacesPane();
   updateSearchShortcutUI();
+  syncPlayerSettingsUI();
 }
 
 function ensureCustomFontFace(dataUrl) {
@@ -1372,6 +1382,9 @@ function updateSettings(patch) {
     applyWallpaperPack({ animate: 'theme' in patch || 'wallpaper' in patch || 'wallpaperPackActive' in patch });
   }
   if ('widgetsEnabled' in patch) renderWidgets();
+  if ('playerEnabled' in patch) onPlayerEnabledChange();
+  if ('playerVisuals' in patch || 'animations' in patch) syncMusicVisuals();
+  scheduleWebDockPublish();
   if (state.displayEditor.open) {
     updateEditorDockButtons();
     requestAnimationFrame(() => { positionEditorHandles(); positionEditorBar(); });
@@ -1908,6 +1921,7 @@ function dockItemLabel(item) {
   if (item.app === 'settings') return 'Darstellung · Einstellungen';
   if (item.app === 'widgets') return 'Widgets · Desktop';
   if (item.app === 'spaces') return `${t('Hush Spaces')} · ${activeSpace()?.name || ''}`;
+  if (item.app === 'player') return playerDockLabel();
   if (item.url) return `${item.title} · ${hostOf(item.url) || t('Lesezeichen')}`;
   return `${item.title} · ${t('Ordner')}`;
 }
@@ -1922,6 +1936,7 @@ function appendDockItem(item, source, pinned, draggable, size) {
   button.dataset.tooltip = dockItemLabel(item);
   button.setAttribute('aria-label', dockItemLabel(item));
   if (item.app === 'settings') button.dataset.opensSettings = 'true';
+  if (item.app === 'player') decoratePlayerDockItem(button);
   if (pinned) button.classList.add('is-pinned');
   if (isRunning(item)) button.classList.add('is-running');
 
@@ -1943,7 +1958,7 @@ function renderDock() {
   refs.dock.innerHTML = '';
 
   const recents = state.recents.slice(0, state.settings.recents);
-  const total = 3 + state.pinned.length + recents.length;
+  const total = (state.settings.playerEnabled ? 4 : 3) + state.pinned.length + recents.length;
   const size = total > 15 ? 34 : total > 12 ? 38 : total > 9 ? 42 : 46;
   refs.dock.style.setProperty('--dock-icon', `${size}px`);
 
@@ -1957,6 +1972,9 @@ function renderDock() {
   dockSeparator();
   appendDockItem(BUILTIN_ITEMS['app:settings'], 'dock-app', false, false, size);
   appendDockItem(BUILTIN_ITEMS['app:widgets'], 'dock-app', false, false, size);
+  if (state.settings.playerEnabled) appendDockItem(BUILTIN_ITEMS['app:player'], 'dock-app', false, false, size);
+  syncPlayerDockItem();
+  scheduleWebDockPublish();
 }
 
 function lookupDockItem(button) {
@@ -2010,6 +2028,259 @@ function resetDockMagnification() {
 
 
 
+// ---------------------------------------------------------------------------
+// Music player
+// ---------------------------------------------------------------------------
+
+const player = { client: null, panel: null, visuals: null, view: null };
+const PLAYER_EFFECTS = Object.freeze([
+  { id: 'aurora', label: 'Polarlicht' },
+  { id: 'pulse', label: 'Puls' },
+  { id: 'embers', label: 'Glühwürmchen' },
+  { id: 'horizon', label: 'Horizont' },
+  { id: 'off', label: 'Aus' }
+]);
+
+function playerDockButton() {
+  return refs.dock?.querySelector('.dock-item[data-id="app:player"]') || null;
+}
+
+function playerDockLabel() {
+  const view = player.view;
+  if (view?.url && (view.title || view.label)) return `${t('Player')} · ${view.title || view.label}`;
+  return `${t('Player')} · ${t('Musik')}`;
+}
+
+function decoratePlayerDockItem(button) {
+  button.classList.add('dock-item--player');
+  const eq = el('span', 'dock-item__eq');
+  eq.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 4; i += 1) eq.append(document.createElement('i'));
+  button.append(eq);
+}
+
+function syncPlayerDockItem() {
+  const button = playerDockButton();
+  if (!button) return;
+  const view = player.view;
+  button.classList.toggle('is-playing', !!view?.playing);
+  button.classList.toggle('is-running', !!view?.url && view.status !== 'idle' && view.status !== 'empty');
+  const label = playerDockLabel();
+  button.dataset.tooltip = label;
+  button.setAttribute('aria-label', label);
+}
+
+function setupPlayer() {
+  player.client = createPlayerClient();
+  player.view = playerView(player.client.snapshot());
+  const canvas = $('#musicCanvas');
+  if (canvas) {
+    player.visuals = createMusicVisuals({
+      canvas,
+      origin() {
+        const rect = playerDockButton()?.getBoundingClientRect();
+        if (!rect || !rect.width) return null;
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      },
+      breathers: () => [refs.wallpaper, $('#wallpaperNext'), $('#wallpaperVideo')],
+      onSignal(signal) {
+        const button = playerDockButton();
+        if (button) {
+          button.style.setProperty('--beat', signal.beat.toFixed(3));
+          button.style.setProperty('--energy', signal.energy.toFixed(3));
+        }
+        player.panel?.element.style.setProperty('--beat', signal.beat.toFixed(3));
+      }
+    });
+  }
+  player.panel = createPlayerPanel({
+    mount: document.body,
+    client: player.client,
+    t,
+    effects: {
+      modes: PLAYER_EFFECTS,
+      get: () => state.settings.playerVisuals,
+      set: (id) => updateSettings({ playerVisuals: id })
+    },
+    anchor: () => {
+      const rect = playerDockButton()?.getBoundingClientRect();
+      return rect && rect.width ? rect : null;
+    },
+    side: () => document.documentElement.dataset.dockSide || state.settings.dockSide || 'bottom',
+    isToggle: (path) => path.some((node) => node instanceof Element && node.classList?.contains('dock-item--player')),
+    onClose: () => {
+      playerDockButton()?.classList.remove('is-open');
+      syncDockVisibility();
+    },
+    onChange: (view) => {
+      player.view = view;
+      syncPlayerDockItem();
+      player.visuals?.update(view);
+    }
+  });
+  player.client.ready.then(() => {
+    player.view = playerView(player.client.snapshot());
+    syncPlayerDockItem();
+    player.visuals?.update(player.view);
+  });
+  syncMusicVisuals();
+  window.addEventListener('resize', () => player.panel?.reposition());
+  document.addEventListener('hush:localechange', () => {
+    player.panel?.relocalize();
+    syncPlayerDockItem();
+  });
+}
+
+function syncMusicVisuals() {
+  if (!player.visuals) return;
+  player.visuals.setReducedMotion(!state.settings.animations || prefersReducedMotion());
+  player.visuals.setMode(state.settings.playerVisuals);
+  player.panel?.refresh();
+}
+
+function togglePlayer(force) {
+  if (!player.panel) return;
+  if (!state.settings.playerEnabled) updateSettings({ playerEnabled: true });
+  const open = typeof force === 'boolean' ? force : !player.panel.isOpen();
+  if (!open) {
+    player.panel.close();
+    return;
+  }
+  hideDockTooltip();
+  showDock();
+  const button = playerDockButton();
+  button?.classList.add('is-open');
+  if (button) bounce(button);
+  player.panel.open();
+}
+
+function onPlayerEnabledChange() {
+  renderDock();
+  if (!state.settings.playerEnabled) {
+    player.panel?.close();
+    if (player.view?.url) player.client?.send('stop');
+  }
+}
+
+function syncPlayerSettingsUI() {
+  if (refs.setPlayerEnabled) refs.setPlayerEnabled.checked = state.settings.playerEnabled;
+  if (refs.setPlayerVisuals) refs.setPlayerVisuals.value = state.settings.playerVisuals;
+}
+
+// Opens an app when Hush is reached with #app=<name> (used by the web dock).
+function openAppFromHash() {
+  const match = /(?:^|[#&])app=([a-z]+)/.exec(location.hash || '');
+  if (!match) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const app = match[1];
+  if (app === 'player') togglePlayer(true);
+  else if (app === 'finder') openExplorer();
+  else if (app === 'settings') toggleSettings(true);
+  else if (app === 'widgets') openWidgetsSettings();
+  else if (app === 'spaces') openSpacesSettings();
+}
+
+// ---------------------------------------------------------------------------
+// Dock on websites: publish a snapshot the content script renders 1:1.
+// ---------------------------------------------------------------------------
+
+let webDockTimer = 0;
+
+function scheduleWebDockPublish() {
+  clearTimeout(webDockTimer);
+  webDockTimer = setTimeout(publishWebDockNow, 400);
+}
+
+function webDockItem(item, source) {
+  const base = { id: item.id, source, title: item.title || '' };
+  if (item.app) return { ...base, kind: 'app', app: item.app };
+  if (item.kind === 'folder') return { ...base, kind: 'folder' };
+  const withIcon = withFavicon(item);
+  return { ...base, kind: 'link', url: item.url, favIconUrl: withIcon.favIconUrl || '' };
+}
+
+function publishWebDockNow() {
+  if (!refs.dock) return;
+  const recents = state.recents.slice(0, state.settings.recents);
+  const groups = [
+    [webDockItem(BUILTIN_ITEMS['app:finder'], 'dock-app')],
+    state.pinned.map((item) => webDockItem(item, 'dock-pinned')),
+    recents.map((item) => webDockItem(item, 'dock-recent')),
+    [
+      webDockItem(BUILTIN_ITEMS['app:settings'], 'dock-app'),
+      webDockItem(BUILTIN_ITEMS['app:widgets'], 'dock-app'),
+      ...(state.settings.playerEnabled ? [webDockItem(BUILTIN_ITEMS['app:player'], 'dock-app')] : [])
+    ]
+  ].filter((group) => group.length);
+  // Copy what makes the dock look the way it does here: the inline custom
+  // properties set by the theme/layout, the root data attributes and the body
+  // classes that style the dock.
+  const root = document.documentElement;
+  const vars = {};
+  Array.from(root.style).forEach((name) => {
+    if (name.startsWith('--') && !name.startsWith('--parallax')) vars[name] = root.style.getPropertyValue(name).trim();
+  });
+  const dataset = { ...root.dataset, dockSide: 'bottom' };
+  const classes = Array.from(document.body.classList)
+    .filter((name) => /^(theme-|no-magnify$|reduced-motion$|dock-autohide$)/.test(name));
+  publishWebDock({
+    version: 1,
+    at: Date.now(),
+    language: state.settings.language,
+    magnify: state.settings.magnify,
+    autoHide: state.settings.dockAutoHide,
+    playerEnabled: state.settings.playerEnabled,
+    iconSize: parseFloat(refs.dock.style.getPropertyValue('--dock-icon')) || 46,
+    vars,
+    dataset,
+    classes,
+    groups
+  });
+}
+
+async function syncWebDockSettingsUI() {
+  if (!refs.setWebDock) return;
+  const prefs = await readWebDockPrefs();
+  refs.setWebDock.checked = !prefs.disabled;
+  const list = refs.webDockBlocked;
+  if (!list) return;
+  list.innerHTML = '';
+  if (!prefs.blocked.length) {
+    const empty = el('small', 'webdock-blocked__empty');
+    empty.textContent = t('Keine ausgeblendeten Websites');
+    list.append(empty);
+    return;
+  }
+  prefs.blocked.forEach((host) => {
+    const chip = el('span', 'webdock-blocked__chip');
+    const name = el('span', 'webdock-blocked__host');
+    name.textContent = host;
+    const remove = el('button', 'webdock-blocked__remove');
+    remove.type = 'button';
+    remove.title = t('Wieder anzeigen');
+    remove.setAttribute('aria-label', `${t('Wieder anzeigen')}: ${host}`);
+    remove.append(iconEl('close', 'glyph'));
+    remove.addEventListener('click', async () => {
+      const current = await readWebDockPrefs();
+      await writeWebDockPrefs({ ...current, blocked: current.blocked.filter((entry) => entry !== host) });
+    });
+    chip.append(name, remove);
+    list.append(chip);
+  });
+}
+
+function bindPlayerSettings() {
+  refs.setPlayerEnabled?.addEventListener('change', (event) => updateSettings({ playerEnabled: event.target.checked }));
+  refs.setPlayerVisuals?.addEventListener('change', (event) => updateSettings({ playerVisuals: event.target.value }));
+  refs.setWebDock?.addEventListener('change', async (event) => {
+    const current = await readWebDockPrefs();
+    await writeWebDockPrefs({ ...current, disabled: !event.target.checked });
+  });
+  onWebDockPrefsChange(() => syncWebDockSettingsUI());
+  document.addEventListener('hush:localechange', () => syncWebDockSettingsUI());
+  syncWebDockSettingsUI();
+}
+
 function beginLaunchOverlay() {
   const overlay = refs.launchOverlay;
   const token = ++launchSequence;
@@ -2054,6 +2325,7 @@ async function openItem(item, options = {}) {
   if (item.app === 'settings') { toggleSettings(true); return; }
   if (item.app === 'widgets') { openWidgetsSettings(); return; }
   if (item.app === 'spaces') { openSpacesSettings(); return; }
+  if (item.app === 'player') { togglePlayer(true); return; }
   if (item.kind === 'folder') {
     openExplorer({ type: 'folder', id: item.folderId });
     return;
@@ -3249,6 +3521,19 @@ function showDockAppMenu(x, y, item) {
       { label: 'Timer hinzufügen', icon: 'clock', action: () => addWidget('timer') },
       { label: 'Kalender hinzufügen', icon: 'grid', action: () => addWidget('calendar') },
       { label: 'Weltuhr hinzufügen', icon: 'clock', action: () => addWidget('worldclock') }
+    ]);
+    return;
+  }
+  if (item.app === 'player') {
+    const view = playerView(player.client?.snapshot());
+    showContextMenu(x, y, [
+      { label: 'Player öffnen', icon: 'player', action: () => togglePlayer(true) },
+      { separator: true },
+      { label: view.playing ? 'Pause' : 'Abspielen', icon: 'player', disabled: !view.url, action: () => player.client?.send('toggle') },
+      { label: 'Nächster Titel', icon: 'forward', disabled: !view.url || !view.caps?.skip, action: () => player.client?.send('next') },
+      { label: view.loop ? 'Wiederholen aus' : 'Wiederholen an', icon: 'refresh', disabled: !view.url, action: () => player.client?.send('loop', { value: !view.loop }) },
+      { separator: true },
+      { label: 'Player ausblenden', icon: 'eye', action: () => updateSettings({ playerEnabled: false }) }
     ]);
     return;
   }
@@ -4466,7 +4751,7 @@ function findSpace(id) {
 
 function sanitizeSpaces(raw, activeId, fallback = {}) {
   const fallbackSettings = sanitizeSettings(fallback.settings || {});
-  fallbackSettings.settingsVersion = 12;
+  fallbackSettings.settingsVersion = 13;
   const fallbackDesktop = sanitizeShortcuts(fallback.desktop, 'desktop') || [];
   const fallbackPinned = sanitizeShortcuts(fallback.pinned, 'pinned') || [];
   const fallbackWidgets = sanitizeWidgets(fallback.widgets) || [];
@@ -4511,7 +4796,7 @@ function captureActiveSpace() {
   const space = activeSpace();
   if (!space) return;
   space.settings = clone(state.settings);
-  space.settings.settingsVersion = 12;
+  space.settings.settingsVersion = 13;
   space.desktop = clone(state.desktop);
   space.pinned = clone(state.pinned);
   space.widgets = clone(state.widgets);
@@ -4948,6 +5233,10 @@ function cacheRefs() {
     arrangeIcons: $('#arrangeIcons'),
     clearDesktop: $('#clearDesktop'),
     setAnimations: $('#setAnimations'),
+    setPlayerEnabled: $('#setPlayerEnabled'),
+    setPlayerVisuals: $('#setPlayerVisuals'),
+    setWebDock: $('#setWebDock'),
+    webDockBlocked: $('#webDockBlocked'),
     setMagnify: $('#setMagnify'),
     setParallax: $('#setParallax'),
     setDim: $('#setDim'),
@@ -5118,6 +5407,7 @@ function bindEvents() {
     else if (item.app === 'settings') toggleSettings();
     else if (item.app === 'widgets') openWidgetsSettings();
     else if (item.app === 'spaces') openSpacesSettings();
+    else if (item.app === 'player') togglePlayer();
     else openItem(item, { hushWindow: event.altKey });
   });
   refs.dock.addEventListener('contextmenu', (event) => {
@@ -5458,10 +5748,14 @@ async function init() {
     .then(() => preloadImage(currentWallpaperSrc));
   const bootDeadline = performance.now() + BOOT_MAX_WAIT_MS;
 
+  setupPlayer();
   await refreshData();
   renderDesktop(true);
   bindEvents();
+  bindPlayerSettings();
   renderWidgets();
+  openAppFromHash();
+  window.addEventListener('hashchange', openAppFromHash);
   await waitFor(Promise.all([wallpaperReady, videoReady]), Math.max(0, bootDeadline - performance.now()));
   liftBootVeil();
 
@@ -5470,6 +5764,7 @@ async function init() {
     stopI18n?.();
     stopClock?.();
     ambient.destroy?.();
+    player.visuals?.destroy();
     cleanupDrag();
     clearTimeout(wallpaperPackTimerId);
     clearTimeout(wallpaperPackFadeTimer);

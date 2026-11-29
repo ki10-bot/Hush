@@ -39,6 +39,7 @@ export const SVG = {
   command: S('<path d="M9 6.5a2.5 2.5 0 1 0-2.5 2.5H9m0 0v6m0-6h6M9 17.5A2.5 2.5 0 1 1 6.5 15H9m6-8.5a2.5 2.5 0 1 1 2.5 2.5H15m0 0v6m0-6H9m6 6a2.5 2.5 0 1 0 2.5-2.5H15"/>'),
   stack: S('<rect x="4" y="4" width="12" height="12" rx="2.2"/><path d="M8 20h10a2 2 0 0 0 2-2V8"/>'),
   window: S('<rect x="3" y="4.5" width="18" height="15" rx="2.4"/><path d="M3 9h18"/><circle cx="6.2" cy="6.8" r=".8" fill="currentColor" stroke="none"/><circle cx="8.8" cy="6.8" r=".8" fill="currentColor" stroke="none"/>'),
+  player: S('<path d="M9 17.5V5.8l10-2.3v11.7"/><circle cx="6.6" cy="17.6" r="2.4"/><circle cx="16.6" cy="15.3" r="2.4"/><path d="M9 9.3l10-2.3" stroke-opacity=".5"/>'),
   widgets: S('<rect x="3.2" y="3.2" width="7.4" height="7.4" rx="2"/><rect x="13.4" y="3.2" width="7.4" height="7.4" rx="2"/><rect x="3.2" y="13.4" width="7.4" height="7.4" rx="2"/><rect x="13.4" y="13.4" width="7.4" height="7.4" rx="2"/><path d="M6.9 6.9h.1M17.1 6.9h.1M6.9 17.1h.1M17.1 17.1h.1" stroke-width="2.4"/>'),
   spaces: S('<rect x=\"3\" y=\"3.5\" width=\"8\" height=\"7\" rx=\"1.7\"/><rect x=\"13\" y=\"3.5\" width=\"8\" height=\"7\" rx=\"1.7\"/><rect x=\"3\" y=\"13.5\" width=\"8\" height=\"7\" rx=\"1.7\"/><rect x=\"13\" y=\"13.5\" width=\"8\" height=\"7\" rx=\"1.7\"/><path d=\"M7 7h.1M17 7h.1M7 17h.1M17 17h.1\" stroke-width=\"2.2\"/>')
 };

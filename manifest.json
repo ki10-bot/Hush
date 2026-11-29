@@ -11,14 +11,43 @@
     "tabs",
     "storage",
     "favicon",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "offscreen",
+    "declarativeNetRequestWithHostAccess"
   ],
   "chrome_url_overrides": {
     "newtab": "newtab.html"
   },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "js/webdock/loader.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "styles.css",
+        "js/*.js",
+        "js/player/*.js",
+        "js/webdock/*.js"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
+  ],
   "action": {
     "default_title": "Open Hush",
     "default_icon": {
@@ -37,6 +66,13 @@
     "256": "assets/icon256.png"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' data: blob: https: http: file: ftp:;"
-  }
+    "extension_pages": "script-src 'self'; object-src 'self'; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' data: blob: https: http: file: ftp:; frame-src https://www.youtube-nocookie.com https://open.spotify.com https://w.soundcloud.com;"
+  },
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://www.youtube-nocookie.com/*",
+    "https://open.spotify.com/*",
+    "https://soundcloud.com/*",
+    "https://w.soundcloud.com/*"
+  ]
 }

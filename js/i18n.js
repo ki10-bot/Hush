@@ -410,7 +410,59 @@ const M = {
   'Fünf Widget-Typen verwalten': { en: 'Manage five widget types', ru: 'Управлять пятью типами виджетов' },
   'Hush Spaces öffnen': { en: 'Open Hush Spaces', ru: 'Открыть Hush Spaces' },
   'Space löschen': { en: 'Delete Space', ru: 'Удалить пространство' },
-  'Ein Space muss aktiv bleiben.': { en: 'One Space must remain active.', ru: 'Одно пространство должно оставаться активным.' }
+  'Ein Space muss aktiv bleiben.': { en: 'One Space must remain active.', ru: 'Одно пространство должно оставаться активным.' },
+  'Aus': { en: 'Off', ru: 'Выкл.' },
+  'Weiter': { en: 'Next', ru: 'Далее' },
+  'Abspielen': { en: 'Play', ru: 'Воспроизвести' },
+  'Entfernen': { en: 'Remove', ru: 'Убрать' },
+  'Musik': { en: 'Music', ru: 'Музыка' },
+  'Player': { en: 'Player', ru: 'Плеер' },
+  'Position': { en: 'Position', ru: 'Позиция' },
+  'Lautstärke': { en: 'Volume', ru: 'Громкость' },
+  'Wiederholen': { en: 'Repeat', ru: 'Повтор' },
+  'Ton aus': { en: 'Mute', ru: 'Без звука' },
+  'Polarlicht': { en: 'Aurora', ru: 'Северное сияние' },
+  'Puls': { en: 'Pulse', ru: 'Пульс' },
+  'Glühwürmchen': { en: 'Fireflies', ru: 'Светлячки' },
+  'Horizont': { en: 'Horizon', ru: 'Горизонт' },
+  'Visuelle Effekte': { en: 'Visual effects', ru: 'Визуальные эффекты' },
+  'Weiter tippen …': { en: 'Keep tapping …', ru: 'Продолжайте нажимать …' },
+  'Im Takt tippen, damit die Effekte zur Musik passen': { en: 'Tap along to the beat so the effects match the music', ru: 'Нажимайте в такт, чтобы эффекты совпадали с музыкой' },
+  'Link von YouTube, Spotify, SoundCloud …': { en: 'Link from YouTube, Spotify, SoundCloud …', ru: 'Ссылка YouTube, Spotify, SoundCloud …' },
+  'Musik-Link': { en: 'Music link', ru: 'Ссылка на музыку' },
+  'Wird geladen …': { en: 'Loading …', ru: 'Загрузка …' },
+  'Nichts ausgewählt': { en: 'Nothing selected', ru: 'Ничего не выбрано' },
+  'Füge unten einen Link ein': { en: 'Paste a link below', ru: 'Вставьте ссылку ниже' },
+  'Dieser Link wird nicht unterstützt. Versuche YouTube, YouTube Music, Spotify, SoundCloud oder eine Audiodatei.': { en: 'This link isn’t supported. Try YouTube, YouTube Music, Spotify, SoundCloud or an audio file.', ru: 'Эта ссылка не поддерживается. Попробуйте YouTube, YouTube Music, Spotify, SoundCloud или аудиофайл.' },
+  'SoundCloud-Kurzlinks gehen nicht. Öffne den Link und kopiere die volle Adresse.': { en: 'SoundCloud short links don’t work. Open the link and copy the full address.', ru: 'Короткие ссылки SoundCloud не работают. Откройте ссылку и скопируйте полный адрес.' },
+  'Der Urheber erlaubt das Abspielen nur auf der Originalseite.': { en: 'The owner only allows playback on the original site.', ru: 'Владелец разрешает воспроизведение только на исходном сайте.' },
+  'Dieser Titel ist nicht verfügbar oder privat.': { en: 'This track is unavailable or private.', ru: 'Этот трек недоступен или скрыт.' },
+  'Der Browser hat den Start blockiert. Drücke Play.': { en: 'The browser blocked autoplay. Press play.', ru: 'Браузер заблокировал запуск. Нажмите «Воспроизвести».' },
+  'Der Player konnte nicht gestartet werden.': { en: 'The player couldn’t start.', ru: 'Не удалось запустить плеер.' },
+  'Füge zuerst einen Link ein.': { en: 'Paste a link first.', ru: 'Сначала вставьте ссылку.' },
+  'Spotify erlaubt keine Lautstärkeregelung im eingebetteten Player.': { en: 'Spotify doesn’t allow volume control in the embedded player.', ru: 'Spotify не позволяет менять громкость во встроенном плеере.' },
+  'Spotify spielt nur 30-Sekunden-Vorschauen. Melde dich im Browser bei Spotify an.': { en: 'Spotify only plays 30-second previews. Sign in to Spotify in your browser.', ru: 'Spotify воспроизводит только 30-секундные превью. Войдите в Spotify в браузере.' },
+  'Player öffnen': { en: 'Open player', ru: 'Открыть плеер' },
+  'Nächster Titel': { en: 'Next track', ru: 'Следующий трек' },
+  'Wiederholen aus': { en: 'Repeat off', ru: 'Повтор выкл.' },
+  'Wiederholen an': { en: 'Repeat on', ru: 'Повтор вкл.' },
+  'Player ausblenden': { en: 'Hide player', ru: 'Скрыть плеер' },
+  'Keine ausgeblendeten Websites': { en: 'No hidden websites', ru: 'Нет скрытых сайтов' },
+  'Wieder anzeigen': { en: 'Show again', ru: 'Показать снова' },
+  'Player im Dock': { en: 'Player in the Dock', ru: 'Плеер в доке' },
+  'YouTube, YouTube Music, Spotify, SoundCloud oder Audiodateien': { en: 'YouTube, YouTube Music, Spotify, SoundCloud or audio files', ru: 'YouTube, YouTube Music, Spotify, SoundCloud или аудиофайлы' },
+  'Bewegen sich im Takt der Musik': { en: 'Move to the beat of the music', ru: 'Двигаются в такт музыке' },
+  'Dock auf Websites': { en: 'Dock on websites', ru: 'Док на сайтах' },
+  'Auf allen Websites zeigen': { en: 'Show on all websites', ru: 'Показывать на всех сайтах' },
+  'Das Dock erscheint unten auf jeder Seite': { en: 'The Dock appears at the bottom of every page', ru: 'Док появляется внизу каждой страницы' },
+  'Ausgeblendete Websites': { en: 'Hidden websites', ru: 'Скрытые сайты' },
+  'Hier wieder einblenden': { en: 'Show them again here', ru: 'Здесь можно вернуть их' },
+  'Dock-Optionen': { en: 'Dock options', ru: 'Параметры дока' },
+  'Auf dieser Website nie mehr anzeigen': { en: 'Never show on this website', ru: 'Больше не показывать на этом сайте' },
+  'Vorerst ausblenden': { en: 'Hide for now', ru: 'Пока скрыть' },
+  'Erscheint beim nächsten Neuladen wieder': { en: 'Comes back on the next reload', ru: 'Появится снова после перезагрузки' },
+  'Auf keiner Website anzeigen': { en: 'Don’t show on any website', ru: 'Не показывать ни на одном сайте' },
+  'Nur noch auf dem Hush-Startbildschirm': { en: 'Only on the Hush start screen', ru: 'Только на стартовом экране Hush' }
 
 };
 
@@ -531,6 +583,13 @@ export function setLanguage(language) {
   if (typeof CustomEvent !== 'undefined') {
     document.dispatchEvent(new CustomEvent('hush:localechange'));
   }
+  return current;
+}
+
+// Switches the language for t() only, without touching the document.
+// Used by the dock that Hush shows on other websites.
+export function useLanguage(language) {
+  current = LANGUAGES.includes(language) ? language : DEFAULT_LANGUAGE;
   return current;
 }
 
