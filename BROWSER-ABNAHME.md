@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.4.0
+# Browser acceptance · Hush 2.4.1
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -93,6 +93,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Effect colours come from the cover/thumbnail of the playing track and blend over ~1.4 s when the track changes; grey covers give calm neutral colours.
 - [ ] Player panel → Sensitivity (25–250 %): higher makes quiet music more visible, lower calms it; silence stays completely still at any setting.
 - [ ] Player panel → "On other websites": while music plays, the effect appears semi-transparently over every website; the opacity slider (10–90 %) changes it live; all clicks, scrolling and text selection on the page keep working.
+- [ ] Around the mouse pointer the website overlay becomes even more see-through: a very soft aura without a visible edge that follows the pointer with gentle easing, fades in on movement and fades out when the pointer leaves the window.
 - [ ] The website overlay disappears when music pauses, the effect is "Aus", the tab is in the background or the switch is off; it costs nothing on websites while hidden.
 - [ ] chrome://extensions shows no "ScriptProcessorNode is deprecated" warning and no "Extension context invalidated" error after reloading the extension with open tabs (clear old entries first).
 
