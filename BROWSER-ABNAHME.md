@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.4.2
+# Browser acceptance · Hush 2.5.0
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -31,17 +31,33 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Settings → Dock → Transparenz: higher means more see-through (0 % opaque, 95 % almost clear), on the Hush screen and on websites alike, in every Dock style including Windows 10/11. An old setting at "maximum" opens as 95 % transparency; the untouched default looks the same as before. For a clearly readable page behind the Dock, lower Unschärfe as well.
 - [ ] The Dock has no Widgets button and no separator lines; the magnification flows smoothly across all icons (bottom, top, left and right Dock).
 - [ ] The pin icon reads as a clear pushpin: outline when not pinned, filled head when pinned, slight tilt on hover.
+- [ ] Desktop icons snapped to the grid can sit right under the top edge (about 22 px) and in every row from there; the slots under the clock are skipped automatically. Moving the Dock to the left/top shifts the grid away from it.
+- [ ] Rubber band: dragging on an empty spot of the desktop draws a selection rectangle; every icon it touches is selected. Shift/Ctrl/Cmd keeps the previous selection. Shift/Ctrl/Cmd-click toggles single icons; Ctrl/Cmd+A selects all, Esc clears.
+- [ ] Dragging one of several selected icons moves the whole group with the same offset; icons never land on the same slot. Arrow keys move the group, Delete removes it from the desktop, right-click offers "Symbole vom Desktop entfernen".
 
 ## Widgets and Backup
 
-- [ ] Exactly six widget types are offered: music, notes, tasks, timer, calendar and world clock (Settings → Widgets).
+- [ ] Settings → Widgets shows a horizontal, scrollable gallery of real mini widgets (music turntable, music simple, note, tasks, timer, calendar, world clock) instead of the dropdown and "add" button. Mouse wheel and the side arrows scroll it.
+- [ ] Dragging a mini widget out of the settings window drops it on the desktop where it is released; a plain click adds it at a free spot that covers no other widget, icon, the clock or the Dock. At 12 widgets the gallery greys out.
+- [ ] No widget has an X. Right-click on a widget: (music) simple/turntable view, open player, default size, Widgets …, remove widget.
+- [ ] Note: lined paper, word count. Tasks: round check boxes, progress ring, "1 of 3 done", new task field, remove on hover. Timer: ring with progress, presets 5/15/25/45/60, reset and start/pause, glows when finished. Calendar: month view with today highlighted, previous/next month and back to today. World clock: analogue face (dark at night), city, time with small AM/PM, difference to here, time zone picker.
 - [ ] Music widget: title, artist, record with the cover, heart, repeat, favourites list, volume, seek bar with times, previous/play/next. The record only turns while music plays and stands still when paused; seeking moves it.
 - [ ] Music widget: play without music opens the player; volume button mutes/unmutes, scrolling on it changes the volume; the three dots open the player panel.
 - [ ] Music widget: the heart saves the track; the list shows favourites, plays them on click and removes them with ×; favourites survive a reload and the JSON backup.
 - [ ] Music widget looks right in dark, light and colour themes and can be dragged on its surface and resized (not smaller than 380 × 180).
+- [ ] Simple music view (iPhone-like, no record): cover, title, artist, heart, previous/play/next, volume; not smaller than 296 × 200. Switching views keeps favourites.
+- [ ] When nothing plays, both music views show "recently played": three songs at a time with a button on each side that pages by three; a click plays the song. The player in the Dock shows a smaller version above its controls.
+- [ ] Settings → Musik → Zuletzt gespielt: 3–40 songs (default 10); lowering it trims the list immediately; "Verlauf löschen" empties it. The list is shared by the Hush screen and the Dock on websites.
 - [ ] No Battery, Quick links or Counter widget remains in the UI, search, commands, backup or CSS.
 - [ ] Widgets start empty, can be dragged and resized, and persist after reload.
 - [ ] JSON backup export and restore keep settings, shortcuts, Dock pins, widgets and Spaces.
+
+## iPhone clock
+
+- [ ] Settings → Uhr-Stil → iPhone replaces the clock with big lock-screen numerals (no leading zero) and the long date above. The own-font options disappear; Material (Liquid Glass, Milchglas, Flach), Dicke (Ultradünn–Schwarz), Uhr-Transparenz (0–85 %) and Höhe appear.
+- [ ] Liquid Glass bends the wallpaper behind the digits like real glass with a light edge and soft shadow; frosted glass blurs it; flat is plain colour. Transparency changes all three live.
+- [ ] Editor: in iPhone style the clock has a grip on the right (width/size) and at the bottom (height). Height stops at 220 %, roughly the tallest iPhone setting. The Editor bar has the material buttons and the height slider.
+- [ ] Switching back to Klassisch restores the previous clock and font exactly.
 
 ## Hush Spaces
 

@@ -24,6 +24,7 @@
         <span class="clock__time" id="clockTime">00:00</span>
         <span class="clock__date" id="clockDate">HEUTE</span>
       </time>
+      <div class="clock-glass" id="clockGlass" aria-hidden="true" hidden></div>
     </div>
 
     <main class="desktop-surface" id="desktopSurface" data-drop="desktop">
@@ -86,6 +87,33 @@
             <label class="settings-switch"><input type="checkbox" id="setSeconds"><span></span></label>
           </div>
           <div class="settings-line">
+            <div class="settings-line__text"><strong>Uhr-Stil</strong><small>Klassisch mit eigener Schrift oder wie auf dem iPhone-Sperrbildschirm</small></div>
+            <select id="setClockStyle" class="settings-select" aria-label="Uhr-Stil">
+              <option value="classic">Klassisch</option>
+              <option value="iphone">iPhone</option>
+            </select>
+          </div>
+          <div class="settings-line clock-iphone-only">
+            <div class="settings-line__text"><strong>Material</strong><small>Liquid Glass bricht den Hintergrund wie echtes Glas</small></div>
+            <select id="setClockMaterial" class="settings-select" aria-label="Material">
+              <option value="liquid">Liquid Glass</option>
+              <option value="frosted">Milchglas</option>
+              <option value="flat">Flach</option>
+            </select>
+          </div>
+          <div class="settings-line settings-line--slider clock-iphone-only">
+            <div class="settings-line__text"><strong>Dicke</strong><small id="setClockWeightValue">600</small></div>
+            <input type="range" id="setClockWeight" min="100" max="900" step="50" value="600" aria-label="Dicke">
+          </div>
+          <div class="settings-line settings-line--slider clock-iphone-only">
+            <div class="settings-line__text"><strong>Uhr-Transparenz</strong><small id="setClockTransparencyValue">15 %</small></div>
+            <input type="range" id="setClockTransparency" min="0" max="85" step="1" value="15" aria-label="Uhr-Transparenz">
+          </div>
+          <div class="settings-line settings-line--slider clock-iphone-only">
+            <div class="settings-line__text"><strong>Höhe</strong><small id="setClockStretchValue">100 %</small></div>
+            <input type="range" id="setClockStretch" min="100" max="220" step="5" value="100" aria-label="Höhe">
+          </div>
+          <div class="settings-line clock-classic-only">
             <div class="settings-line__text"><strong>Schrift</strong><small>Schriftart der Uhr</small></div>
             <select id="setFont" class="settings-select" aria-label="Schrift">
               <option value="orbitron">Orbitron</option>
@@ -109,7 +137,7 @@
               <option value="custom">Eigene Schriftdatei</option>
             </select>
           </div>
-          <div class="settings-line">
+          <div class="settings-line clock-classic-only">
             <div class="settings-line__text"><strong>Eigene Schriftdatei</strong><small>Lokal, .woff2 / .ttf / .otf</small></div>
             <button class="settings-button" id="customFontButton" type="button">Datei auswählen</button>
             <input type="file" id="customFontInput" accept=".woff2,.ttf,.otf,font/woff2,font/ttf,font/otf" hidden>
@@ -250,6 +278,14 @@
             <div class="settings-line__text"><strong>Tempo automatisch erkennen</strong><small>Zeigt das Tempo (BPM) des Titels an – nachgeschlagen bei Deezer und AcousticBrainz</small></div>
             <label class="settings-switch"><input type="checkbox" id="setPlayerAutoTempo" checked><span></span></label>
           </div>
+          <div class="settings-line settings-line--slider">
+            <div class="settings-line__text"><strong>Zuletzt gespielt</strong><small id="setRecentSongsValue">10 Titel</small></div>
+            <input type="range" id="setRecentSongs" min="3" max="40" step="1" value="10" aria-label="Zuletzt gespielt">
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Verlauf</strong><small id="recentSongsInfo">Im Musik-Widget (wenn nichts läuft) und im Player im Dock</small></div>
+            <button class="settings-button settings-button--small" type="button" id="clearRecentSongs">Verlauf löschen</button>
+          </div>
         </section>
 
         <section class="settings-group">
@@ -318,7 +354,7 @@
       <div class="display-editor__bar" id="displayEditorBar">
         <div class="display-editor__intro">
           <strong>Display Editor</strong>
-          <span>Ziehe das Dock an eine Kante. Ziehe die Uhr frei; mit dem Griff unten rechts änderst du ihre Größe.</span>
+          <span>Ziehe das Dock an eine Kante. Ziehe die Uhr frei; mit dem Griff unten rechts änderst du ihre Größe. Beim iPhone-Stil: rechter Griff = Breite, unterer Griff = Höhe.</span>
         </div>
         <div class="display-editor__controls">
           <div class="display-editor__sides" aria-label="Dock-Seite">
@@ -331,6 +367,15 @@
             <input type="range" id="setClockScale" min="60" max="400" step="5" value="100">
             <span id="setClockScaleValue">100 %</span>
           </label>
+          <label class="display-editor__size clock-iphone-only">Uhr-Höhe
+            <input type="range" id="editorClockStretch" min="100" max="220" step="5" value="100">
+            <span id="editorClockStretchValue">100 %</span>
+          </label>
+          <div class="editor-material clock-iphone-only" role="radiogroup" aria-label="Material">
+            <button type="button" data-clock-material="liquid">Liquid Glass</button>
+            <button type="button" data-clock-material="frosted">Milchglas</button>
+            <button type="button" data-clock-material="flat">Flach</button>
+          </div>
           <div class="editor-colors">
             <label class="editor-color">Uhrfarbe
               <input type="color" id="setClockColor" value="#f4f4f7" aria-label="Uhrfarbe">
@@ -369,6 +414,8 @@
         <div class="editor-handle editor-handle--clock" id="editorClockHandle" data-editor-drag="clock" role="button" tabindex="0" title="Uhr ziehen" aria-label="Uhr ziehen">
           Uhr ziehen
           <span class="editor-handle__resize" data-editor-resize="clock" title="Größe ändern" aria-label="Größe ändern"></span>
+          <span class="editor-handle__edge editor-handle__edge--x clock-iphone-only" data-editor-resize="width" title="Breite ändern" aria-label="Breite ändern"></span>
+          <span class="editor-handle__edge editor-handle__edge--y clock-iphone-only" data-editor-resize="stretch" title="Höhe ändern" aria-label="Höhe ändern"></span>
         </div>
       </div>
     </div>

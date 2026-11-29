@@ -2,6 +2,7 @@ import { parsePlayerLink, oembedUrl, trackKeyFor } from './js/player/links.js';
 import { paletteFromBlob, samePalette } from './js/player/palette.js';
 import { lookupBpm } from './js/player/bpm.js';
 import { lookupBeats, BEATS_KEY, BEATS_LIMIT } from './js/player/beats.js';
+import { RECENT_KEY, pushRecent, sanitizeRecent } from './js/player/recent.js';
 
 const OFFSCREEN_URL = 'offscreen.html';
 const PLAYER_CONFIG_KEY = 'hush-player:v1';
@@ -172,6 +173,7 @@ async function refreshMeta(link) {
   await setConfig({ meta });
   const live = await setLive({ thumbnail: meta.thumbnail, metaTitle: meta.title, metaArtist: meta.artist });
   enrich(live);
+  recordRecent(live, { meta });
 }
 
 async function loadTrack(url, { startAt = 0, autoplay = true } = {}) {
@@ -195,6 +197,27 @@ async function loadTrack(url, { startAt = 0, autoplay = true } = {}) {
 }
 
 let lastPositionSave = 0;
+let lastRecent = '';
+
+// "Zuletzt gespielt": remember every track that actually starts playing.
+function recordRecent(live, config) {
+  if (!live?.url || live.status !== 'playing') return;
+  const meta = config?.meta && config.meta.url === live.url ? config.meta : null;
+  const entry = {
+    url: live.url,
+    title: live.title || live.metaTitle || meta?.title || '',
+    artist: live.artist || live.metaArtist || meta?.artist || '',
+    thumb: live.thumbnail || meta?.thumbnail || ''
+  };
+  const signature = JSON.stringify(entry);
+  if (signature === lastRecent) return;
+  lastRecent = signature;
+  serial(async () => {
+    const stored = await chrome.storage.local.get(RECENT_KEY);
+    const next = pushRecent(sanitizeRecent(stored[RECENT_KEY]), entry);
+    await chrome.storage.local.set({ [RECENT_KEY]: next });
+  }).catch(() => {});
+}
 
 async function onHostState(state) {
   if (!state || typeof state !== 'object') return;
@@ -202,6 +225,7 @@ async function onHostState(state) {
   if (state.url && config.url && state.url !== config.url) return;
   const live = await setLive({ ...state });
   enrich(live);
+  recordRecent(live, config);
   const settled = ['paused', 'ended', 'error'].includes(state.status);
   if (state.url && (settled || Date.now() - lastPositionSave > 15000)) {
     lastPositionSave = Date.now();

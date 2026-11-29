@@ -1,10 +1,17 @@
-// The music widget on the Hush desktop: what's playing, with a record that
-// turns with the actual playback position (33⅓ rpm, stops when paused, jumps
-// when you seek), a glow that follows the measured loudness, favourites and
-// the usual controls. It drives the same player as the dock and the panel.
+// The music widget on the Hush desktop, in two looks:
+//  · "vinyl": what's playing, with a record that turns with the actual
+//    playback position (33⅓ rpm, stops when paused, jumps when you seek),
+//    favourites and the usual controls;
+//  · "simple": a compact, iPhone-like card – cover, title, progress and
+//    previous / play / next.
+// Both glow with the measured loudness and, while nothing plays, show the
+// recently played tracks (three at a time). There is deliberately no close
+// button: widgets are removed from the context menu, never by a stray click.
+// It drives the same player as the dock and the panel.
 
 import { playerView } from './client.js';
 import { PLAYER_ICONS } from './panel.js';
+import { createRecentStrip } from './recent-strip.js';
 
 const S = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const ICONS = {
@@ -17,6 +24,12 @@ const ICONS = {
 };
 
 export const MUSIC_WIDGET_SIZE = Object.freeze({ w: 468, h: 214 });
+export const MUSIC_WIDGET_SIMPLE_SIZE = Object.freeze({ w: 344, h: 208 });
+export const MUSIC_WIDGET_MIN = Object.freeze({
+  vinyl: Object.freeze({ w: 380, h: 180 }),
+  simple: Object.freeze({ w: 296, h: 200 })
+});
+export const MUSIC_WIDGET_MODES = Object.freeze(['vinyl', 'simple']);
 const RPM_MS = 60000 / (100 / 3); // one turn at 33⅓ rpm = 1.8 s
 const MAX_FAVORITES = 24;
 
@@ -37,8 +50,9 @@ const safeUrl = (value) => {
   }
 };
 
-/** Cleans stored widget data (favourites). */
+/** Cleans stored widget data (look and favourites). */
 export function sanitizeMusicWidgetData(data) {
+  const mode = MUSIC_WIDGET_MODES.includes(data?.mode) ? data.mode : 'vinyl';
   const list = Array.isArray(data?.favorites) ? data.favorites : [];
   const seen = new Set();
   const favorites = [];
@@ -54,15 +68,48 @@ export function sanitizeMusicWidgetData(data) {
     });
     if (favorites.length >= MAX_FAVORITES) break;
   }
-  return { favorites };
+  return { mode, favorites };
 }
 
 function button(action, icon, extra = '') {
   return `<button type="button" class="mw-btn ${extra}" data-music-action="${action}">${ICONS[icon]}</button>`;
 }
 
+const PROGRESS = `
+        <div class="mw-progress">
+          <input class="mw-seek" type="range" min="0" max="1000" step="1" value="0" data-music-role="seek">
+          <div class="mw-times"><span data-music-role="elapsed">0:00</span><span data-music-role="total">0:00</span></div>
+        </div>`;
+
 /** Static skeleton; createMusicWidgets() fills it in. */
-export function musicWidgetMarkup() {
+export function musicWidgetMarkup(mode = 'vinyl') {
+  if (mode === 'simple') {
+    return `
+    <div class="mw mw--simple" data-widget-role="drag">
+      <div class="mws-head">
+        <div class="mws-art">
+          <img class="mw-cover" alt="" referrerpolicy="no-referrer" hidden>
+          <span class="mw-label-icon">${ICONS.note}</span>
+        </div>
+        <div class="mw-meta">
+          <strong class="mw-title"></strong>
+          <small class="mw-sub"></small>
+        </div>
+        ${button('more', 'more', 'mw-btn--ghost')}
+      </div>
+      <div class="mw-slot">
+        <div class="mw-now">${PROGRESS}</div>
+        <div class="mw-recent" data-music-role="recent"></div>
+      </div>
+      <div class="mw-transport mws-transport">
+        ${button('like', 'heart', 'mw-btn--tool mw-like')}
+        ${button('prev', 'prev', 'mw-btn--flat')}
+        ${button('play', 'play', 'mw-btn--flat mw-btn--play')}
+        ${button('next', 'next', 'mw-btn--flat')}
+        ${button('volume', 'volume', 'mw-btn--tool mw-volume')}
+      </div>
+    </div>`;
+  }
   return `
     <div class="mw" data-widget-role="drag">
       <div class="mw-main">
@@ -73,15 +120,16 @@ export function musicWidgetMarkup() {
           </div>
           ${button('more', 'more', 'mw-btn--ghost')}
         </div>
-        <div class="mw-tools">
-          ${button('like', 'heart', 'mw-btn--tool mw-like')}
-          ${button('loop', 'loop', 'mw-btn--tool mw-loop')}
-          ${button('list', 'list', 'mw-btn--tool mw-list-toggle')}
-          ${button('volume', 'volume', 'mw-btn--tool mw-volume')}
-        </div>
-        <div class="mw-progress">
-          <input class="mw-seek" type="range" min="0" max="1000" step="1" value="0" data-music-role="seek">
-          <div class="mw-times"><span data-music-role="elapsed">0:00</span><span data-music-role="total">0:00</span></div>
+        <div class="mw-slot">
+          <div class="mw-now">
+            <div class="mw-tools">
+              ${button('like', 'heart', 'mw-btn--tool mw-like')}
+              ${button('loop', 'loop', 'mw-btn--tool mw-loop')}
+              ${button('list', 'list', 'mw-btn--tool mw-list-toggle')}
+              ${button('volume', 'volume', 'mw-btn--tool mw-volume')}
+            </div>${PROGRESS}
+          </div>
+          <div class="mw-recent" data-music-role="recent"></div>
         </div>
         <div class="mw-transport">
           ${button('prev', 'prev', 'mw-btn--round')}
@@ -123,6 +171,7 @@ export function musicWidgetMarkup() {
  * @param {(id: string) => object|null} options.getData  Widget data by widget id.
  * @param {(id: string, data: object) => void} options.setData  Stores widget data.
  * @param {() => boolean} [options.reducedMotion]
+ * @param {object} [options.recent]  Recently played store (see recent.js).
  */
 export function createMusicWidgets(options) {
   const t = options.t || ((s) => s);
@@ -134,6 +183,7 @@ export function createMusicWidgets(options) {
   let seeking = null;
   let lastVolume = 70;
 
+  const strips = new WeakMap();
   const nodes = () => Array.from(layer.querySelectorAll('.hush-widget--music'));
   const view = () => {
     const client = options.client();
@@ -192,10 +242,12 @@ export function createMusicWidgets(options) {
     setLabel(next, 'Weiter');
 
     const loop = $('[data-music-action="loop"]');
-    loop.classList.toggle('is-active', !!v?.loop);
-    loop.disabled = !has;
-    loop.setAttribute('aria-pressed', v?.loop ? 'true' : 'false');
-    setLabel(loop, 'Wiederholen');
+    if (loop) {
+      loop.classList.toggle('is-active', !!v?.loop);
+      loop.disabled = !has;
+      loop.setAttribute('aria-pressed', v?.loop ? 'true' : 'false');
+      setLabel(loop, 'Wiederholen');
+    }
 
     const liked = has && favoritesOf(node).some((f) => f.url === v.url);
     const like = $('[data-music-action="like"]');
@@ -204,7 +256,8 @@ export function createMusicWidgets(options) {
     like.disabled = !has;
     setLabel(like, liked ? 'Aus Favoriten entfernen' : 'Zu Favoriten');
 
-    setLabel($('.mw-list-toggle'), 'Favoriten');
+    const listToggle = $('.mw-list-toggle');
+    if (listToggle) setLabel(listToggle, 'Favoriten');
     setLabel($('[data-music-action="more"]'), 'Player öffnen');
 
     const volume = $('[data-music-action="volume"]');
@@ -216,10 +269,41 @@ export function createMusicWidgets(options) {
     volume.setAttribute('aria-label', volume.title);
 
     $('.mw-seek').setAttribute('aria-label', t('Position'));
-    $('[data-music-role="favs-title"]').textContent = t('Favoriten');
+    const favsTitle = $('[data-music-role="favs-title"]');
+    if (favsTitle) favsTitle.textContent = t('Favoriten');
     renderProgress(node, v);
     renderSpin(node, v);
-    if (!node.querySelector('.mw-favs').hidden) renderFavorites(node);
+    renderRecent(node, v, off);
+    const favs = node.querySelector('.mw-favs');
+    if (favs && !favs.hidden) renderFavorites(node);
+  }
+
+  // While nothing plays, the row of recently played tracks takes the place
+  // of the progress bar (and, in the vinyl look, the tool buttons).
+  function renderRecent(node, v, off) {
+    const slot = node.querySelector('[data-music-role="recent"]');
+    if (!slot) return;
+    let strip = strips.get(node);
+    if (!strip) {
+      strip = createRecentStrip({
+        size: node.querySelector('.mw--simple') ? 'sm' : 'md',
+        t,
+        onPlay: (url) => {
+          if (!options.client()) { options.openPanel(); return; }
+          send('load', { url });
+        }
+      });
+      strips.set(node, strip);
+      slot.replaceChildren(strip.element);
+    }
+    const list = (options.recent?.get?.().items || []).filter((entry) => entry.url !== v?.url);
+    strip.update(list);
+    const show = !off && !v?.playing && list.length > 0;
+    node.classList.toggle('is-recent', show);
+    slot.setAttribute('aria-hidden', show ? 'false' : 'true');
+    slot.inert = !show;
+    const now = node.querySelector('.mw-now');
+    if (now) now.inert = show;
   }
 
   function setLabel(el, text) {
@@ -415,6 +499,7 @@ export function createMusicWidgets(options) {
   }
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+  options.recent?.subscribe?.(() => sync());
 
   return { sync };
 }

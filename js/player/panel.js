@@ -3,6 +3,8 @@
 
 import { playerView } from './client.js';
 import { createTapTempo } from './tempo.js';
+import { createRecentStore } from './recent.js';
+import { createRecentStrip } from './recent-strip.js';
 
 const S = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 export const PLAYER_ICONS = Object.freeze({
@@ -55,6 +57,7 @@ function button(className, icon, label) {
  * @param {object} [options.fx]           Shared effect settings (see fx.js): sensitivity, overlay, opacity.
  * @param {() => DOMRect|null} [options.anchor] Returns the dock icon's rect.
  * @param {() => string} [options.side]   Dock side: bottom, top, left or right.
+ * @param {object} [options.recent]       Recently played store (see recent.js); created when missing.
  */
 export function createPlayerPanel(options) {
   const { mount, client, effects = null, fx = null } = options;
@@ -95,6 +98,7 @@ export function createPlayerPanel(options) {
         <input class="hush-player__volume-range" type="range" min="0" max="100" step="1">
       </div>
     </div>
+    <div class="hush-player__recent" hidden></div>
     <form class="hush-player__form" autocomplete="off">
       <input class="hush-player__input" type="text" inputmode="url" spellcheck="false">
       <button class="hush-player__submit" type="submit"></button>
@@ -180,6 +184,26 @@ export function createPlayerPanel(options) {
     fx.subscribe(syncFx);
     fx.ready?.then?.(syncFx);
   }
+
+  // Recently played: a small row for picking a track again with one click.
+  const recentStore = options.recent || createRecentStore();
+  const recentWrap = root.querySelector('.hush-player__recent');
+  const recentStrip = createRecentStrip({
+    size: 'xs',
+    heading: true,
+    t,
+    onPlay: (url) => { send('load', { url }); }
+  });
+  recentWrap.append(recentStrip.element);
+  function renderRecent() {
+    const list = (recentStore.get().items || []).filter((entry) => entry.url !== view.url);
+    recentStrip.update(list);
+    recentWrap.hidden = !list.length;
+  }
+  const unsubscribeRecent = recentStore.subscribe(() => {
+    renderRecent();
+    if (open) place();
+  });
 
   const loopBtn = button('hush-player__btn hush-player__btn--loop', 'loop', 'Wiederholen');
   const prevBtn = button('hush-player__btn', 'prev', 'Zurück');
@@ -424,6 +448,7 @@ export function createPlayerPanel(options) {
     renderTempo();
     syncEffects();
     syncFx();
+    renderRecent();
 
     let message = hint;
     if (!message && view.error && ERROR_TEXT[view.error]) message = t(ERROR_TEXT[view.error]);
@@ -523,11 +548,12 @@ export function createPlayerPanel(options) {
     toggle() { if (open) close(); else show(); },
     isOpen: () => open,
     reposition() { if (open) place(); },
-    relocalize() { relabel(); render(); },
+    relocalize() { relabel(); recentStrip.relocalize(); render(); },
     refresh() { if (open) render(); syncEffects(); },
     destroy() {
       close();
       unsubscribe();
+      unsubscribeRecent();
       root.remove();
     }
   };
