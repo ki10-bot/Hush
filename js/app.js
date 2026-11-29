@@ -13,6 +13,7 @@ import { startI18n, t, locale } from './i18n.js';
 import { createPlayerClient, playerView } from './player/client.js';
 import { createPlayerPanel } from './player/panel.js';
 import { createMusicVisuals, VISUAL_MODES } from './player/visuals.js';
+import { createAudioFeed } from './player/audio-feed.js';
 import { publishWebDock, readWebDockPrefs, writeWebDockPrefs, onWebDockPrefsChange } from './webdock/bridge.js';
 
 const GRID_MARGIN_X = 34;
@@ -353,7 +354,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -2079,6 +2080,7 @@ function setupPlayer() {
   if (canvas) {
     player.visuals = createMusicVisuals({
       canvas,
+      feed: createAudioFeed(),
       origin() {
         const rect = playerDockButton()?.getBoundingClientRect();
         if (!rect || !rect.width) return null;
@@ -2086,11 +2088,12 @@ function setupPlayer() {
       },
       onSignal(signal) {
         const button = playerDockButton();
-        if (button) {
-          button.style.setProperty('--beat', signal.beat.toFixed(3));
-          button.style.setProperty('--energy', signal.energy.toFixed(3));
-        }
-        player.panel?.element.style.setProperty('--beat', signal.beat.toFixed(3));
+        const targets = [playerDockButton(), player.panel?.element].filter(Boolean);
+        targets.forEach((el) => {
+          el.style.setProperty('--beat', signal.beat.toFixed(3));
+          el.style.setProperty('--energy', signal.energy.toFixed(3));
+          signal.eq.forEach((v, i) => el.style.setProperty(`--eq${i + 1}`, v.toFixed(3)));
+        });
       }
     });
   }

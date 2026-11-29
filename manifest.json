@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Hush — New Tab",
   "short_name": "Hush",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Make Chromium a little calmer, and a little more magical. Hush turns every new tab into a quiet, beautiful space of your own.",
   "minimum_chrome_version": "114",
   "permissions": [
@@ -32,6 +32,31 @@
         "js/webdock/loader.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube-nocookie.com/embed/*",
+        "https://www.youtube.com/embed/*",
+        "https://w.soundcloud.com/player/*"
+      ],
+      "js": [
+        "js/player/audio-tap.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.youtube-nocookie.com/embed/*",
+        "https://www.youtube.com/embed/*",
+        "https://w.soundcloud.com/player/*"
+      ],
+      "js": [
+        "js/player/audio-bridge.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
     }
   ],
   "web_accessible_resources": [

@@ -3143,12 +3143,14 @@ body.theme-light .music-canvas { mix-blend-mode: normal; }
   background: #f0f0f5;
 }
 .dock-item--player.is-playing .dock-item__eq { opacity: 1; transform: scale(1); }
-.dock-item--player.is-playing .dock-item__eq i { animation: hush-eq .9s ease-in-out infinite; }
-.dock-item--player.is-playing .dock-item__eq i:nth-child(2) { animation-duration: .7s; animation-delay: -.25s; }
-.dock-item--player.is-playing .dock-item__eq i:nth-child(3) { animation-duration: 1.1s; animation-delay: -.5s; }
-.dock-item--player.is-playing .dock-item__eq i:nth-child(4) { animation-duration: .8s; animation-delay: -.15s; }
-body.reduced-motion .dock-item__eq i { animation: none !important; height: 60% !important; }
-@keyframes hush-eq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
+/* Bar heights come only from the measured music (set by the visuals as
+   --eq1…--eq4); without sound they lie flat. */
+.dock-item__eq i,
+.hush-player__eq i { transition: height .06s linear; }
+.dock-item__eq i:nth-child(1), .hush-player__eq i:nth-child(1) { height: calc(14% + var(--eq1, 0) * 86%); }
+.dock-item__eq i:nth-child(2), .hush-player__eq i:nth-child(2) { height: calc(14% + var(--eq2, 0) * 86%); }
+.dock-item__eq i:nth-child(3), .hush-player__eq i:nth-child(3) { height: calc(14% + var(--eq3, 0) * 86%); }
+.dock-item__eq i:nth-child(4), .hush-player__eq i:nth-child(4) { height: calc(14% + var(--eq4, 0) * 86%); }
 
 /* Panel */
 .hush-player {
@@ -3222,10 +3224,6 @@ body.reduced-motion .hush-player { transition-duration: .01s !important; }
 }
 .hush-player__eq i { display: block; width: 2px; height: 30%; border-radius: 1px; background: #f4f4f7; }
 .hush-player.is-playing .hush-player__eq { opacity: 1; }
-.hush-player.is-playing .hush-player__eq i { animation: hush-eq .9s ease-in-out infinite; }
-.hush-player.is-playing .hush-player__eq i:nth-child(2) { animation-duration: .7s; animation-delay: -.25s; }
-.hush-player.is-playing .hush-player__eq i:nth-child(3) { animation-duration: 1.1s; animation-delay: -.5s; }
-.hush-player.is-playing .hush-player__eq i:nth-child(4) { animation-duration: .8s; animation-delay: -.15s; }
 
 .hush-player__meta { display: grid; gap: 3px; min-width: 0; }
 .hush-player__title {

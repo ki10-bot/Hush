@@ -704,9 +704,10 @@ function syncPlayerButton() {
   const label = itemLabel(button._item);
   button.dataset.tooltip = label;
   button.setAttribute('aria-label', label);
-  // Without audio analysis the icon follows a gentle pulse while playing.
-  button.style.setProperty('--beat', view?.playing ? '.6' : '0');
-  button.style.setProperty('--energy', view?.playing ? '.8' : '0');
+  // Web pages receive no measurements of the music, so the icon stays still –
+  // no invented pulse.
+  button.style.setProperty('--beat', '0');
+  button.style.setProperty('--energy', '0');
 }
 
 function ensurePanel() {

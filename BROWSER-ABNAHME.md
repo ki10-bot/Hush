@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.2.0
+# Browser acceptance · Hush 2.3.0
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -74,12 +74,16 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Loop is off on first use, toggles per click and survives reloads.
 - [ ] Music keeps playing after closing the Hush tab and while browsing other sites; volume changes apply immediately.
 - [ ] After a long pause (offscreen document closed) Play resumes at the saved position.
-- [ ] Reduced motion (system or "Animationen" off) keeps the visuals calm (no ripples, slower motion).
+- [ ] Reduced motion (system or "Animationen" off) scales every movement down to about 40 %.
 - [ ] `newtab.html#app=player` opens the player.
 - [ ] Effects: Horizon (default), Strings, Spectrum, Ring, Edge glow, Off. Aurora, Pulse and Fireflies are gone; old settings switch to Horizon.
-- [ ] For songs in AcousticBrainz (most releases up to 2022) the tempo button shows a green dot: the effects hit the recording's real beats, go quiet in intros, breaks and outros and follow tempo changes. If a music video starts with an extra intro, one tap on the beat aligns it.
-- [ ] Without that data the tempo comes from Deezer (or tapping); without any tempo the effects only breathe slowly and never move off-beat.
-- [ ] The tempo is looked up automatically (Settings → Tempo automatisch erkennen); the tempo button shows the BPM. One tap on the beat aligns the phase, three or more taps set a new tempo.
+- [ ] **Effects follow only the real sound** (YouTube, SoundCloud, direct audio): loud passages give big movement, quiet passages small movement, a very quiet song (player volume ~5 %) almost none, silence and pause none at all. Slow songs give slow, sparse hits; nothing moves by itself and there is no idle animation.
+- [ ] Kick drums send waves (Horizon) / rings (Ring), snares and hi-hats pluck the upper strings (Strings), Spectrum bars match the frequencies heard.
+- [ ] The small equaliser bars on the dock icon and on the cover follow the music and lie flat when it is quiet; in the dock on websites they stay flat (no data there).
+- [ ] Spotify (DRM-protected audio): the effects stay completely still – no fake movement.
+- [ ] The music sounds exactly the same with the analysis active (no silence, no volume change, no crackling), also after pause/play, seeking and track changes.
+- [ ] YouTube or SoundCloud embeds on normal websites are not touched (DevTools → no `hush-audio` events there).
+- [ ] The tempo button still shows the BPM (looked up automatically or by tapping) – for display only.
 - [ ] Effect colours come from the cover/thumbnail of the playing track and blend over ~1.4 s when the track changes; grey covers give calm neutral colours.
 
 ## Dock on websites
@@ -112,7 +116,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Option/Alt opens a safe local app card with no iframe and no unsafe embedding.
 - [ ] `javascript:` and unsafe `data:` URLs are blocked; labels use safe text handling.
 - [ ] No runtime CDN, inline extension script, external font or remote telemetry is loaded.
-- [ ] No rejected focus mode, transient popup or arbitrary embedded frame appears; the only frames are the player embeds (youtube-nocookie.com, open.spotify.com, w.soundcloud.com), hidden in the offscreen document.
+- [ ] No rejected focus mode, transient popup or arbitrary embedded frame appears; the only frames are the player embeds (youtube-nocookie.com, open.spotify.com, w.soundcloud.com), hidden in the offscreen document. The audio analysis scripts run only inside those embeds and only when their top frame is Hush itself.
 
 ## Environment note
 

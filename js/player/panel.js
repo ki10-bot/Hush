@@ -293,10 +293,10 @@ export function createPlayerPanel(options) {
     refs.tempo.classList.toggle('is-auto', !onGrid && !!bpm && view.tempo?.source === 'auto' && !pendingTempo);
     refs.tempo.classList.toggle('is-missing', !bpm);
     refs.tempo.title = onGrid
-      ? t('Echte Schläge dieser Aufnahme – tippe einmal auf den Schlag, falls das Video versetzt beginnt')
+      ? t('Tempo dieser Aufnahme – nur zur Anzeige, die Effekte folgen dem echten Klang')
       : t(bpm
-        ? 'Tippe einmal auf den Schlag, um den Takt anzugleichen – oder mehrmals für ein neues Tempo'
-        : 'Im Takt tippen, damit die Effekte zur Musik passen');
+        ? 'Mehrmals im Takt tippen, um das Tempo neu zu messen – nur zur Anzeige'
+        : 'Im Takt tippen, um das Tempo zu messen');
     refs.tempo.setAttribute('aria-label', refs.tempo.title);
   }
 
