@@ -2959,3 +2959,16 @@ body.theme-light .settings-editor-tab .editor-themes button.is-active { backgrou
 .settings-window.is-open.is-maximized.is-leaving { animation-name: settings-fade-out !important; }
 @keyframes settings-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes settings-fade-out { from { opacity: 1; } to { opacity: 0; } }
+
+/* Startup: fade in from black once the saved wallpaper is ready */
+html.hush-booting, html.hush-booting body { background: #000 !important; }
+.boot-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: #000;
+  opacity: 1;
+  pointer-events: none;
+  transition: opacity .7s cubic-bezier(.22, .61, .36, 1);
+}
+.boot-veil.is-lifting { opacity: 0; }

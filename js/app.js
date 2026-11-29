@@ -381,6 +381,7 @@ let wallpaperPackToken = 0;
 let wallpaperPackBusy = false;
 let wallpaperPackObjectUrl = null;
 let wallpaperFadeToken = 0;
+let currentWallpaperSrc = '';
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -699,6 +700,7 @@ function setWallpaperImage(src, animate = false) {
   clearTimeout(wallpaperPackFadeTimer);
   const resolved = src || themeWallpaperFallback();
   if (!resolved) return;
+  currentWallpaperSrc = resolved;
   const image = `url("${resolved}")`;
   document.documentElement.style.setProperty('--wallpaper-fallback', image);
   const finish = () => {
@@ -5342,6 +5344,56 @@ function bindEvents() {
   });
 }
 
+const BOOT_MAX_WAIT_MS = 1600;
+const BOOT_FADE_MS = 700;
+let bootVeilLifted = false;
+
+function waitFor(promise, ms) {
+  return Promise.race([
+    Promise.resolve(promise).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, ms))
+  ]);
+}
+
+function preloadImage(src) {
+  if (!src) return Promise.resolve();
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.decoding = 'async';
+    const done = () => resolve();
+    image.onload = () => {
+      if (typeof image.decode === 'function') image.decode().then(done, done);
+      else done();
+    };
+    image.onerror = done;
+    image.src = src;
+  });
+}
+
+function waitForVideoFrame() {
+  const video = refs.wallpaperVideo;
+  if (!video || !state.settings.wallpaperVideoSource) return Promise.resolve();
+  if (video.readyState >= 2) return Promise.resolve();
+  return new Promise((resolve) => {
+    video.addEventListener('loadeddata', resolve, { once: true });
+    video.addEventListener('error', resolve, { once: true });
+  });
+}
+
+function liftBootVeil() {
+  if (bootVeilLifted) return;
+  bootVeilLifted = true;
+  const veil = document.getElementById('bootVeil');
+  document.documentElement.classList.remove('hush-booting');
+  if (!veil) return;
+  requestAnimationFrame(() => {
+    veil.classList.add('is-lifting');
+    setTimeout(() => veil.remove(), BOOT_FADE_MS + 120);
+  });
+}
+
+setTimeout(liftBootVeil, BOOT_MAX_WAIT_MS + 1400);
+
 async function init() {
   cacheRefs();
   if (refs.displayEditorStage && refs.displayEditorStage.parentElement !== document.body) {
@@ -5361,13 +5413,17 @@ async function init() {
   const stopClock = initClock(() => state.settings);
   ambient = initAmbient(state.settings);
   syncSettingsUI();
-  applyWallpaperVideo();
-  applyWallpaperPack({ animate: true, advanceOnReload: true });
+  const videoReady = applyWallpaperVideo().then(waitForVideoFrame);
+  const wallpaperReady = applyWallpaperPack({ animate: false, advanceOnReload: true })
+    .then(() => preloadImage(currentWallpaperSrc));
+  const bootDeadline = performance.now() + BOOT_MAX_WAIT_MS;
 
   await refreshData();
   renderDesktop(true);
   bindEvents();
   renderWidgets();
+  await waitFor(Promise.all([wallpaperReady, videoReady]), Math.max(0, bootDeadline - performance.now()));
+  liftBootVeil();
 
   window.addEventListener('pagehide', () => {
     persistNow();
@@ -5386,4 +5442,5 @@ async function init() {
 
 init().catch((error) => {
   console.error('Hush konnte nicht starten:', error);
+  liftBootVeil();
 });
