@@ -564,7 +564,11 @@ const M = {
   'Breite ändern': { en: 'Change width', ru: 'Изменить ширину' },
   'Höhe ändern': { en: 'Change height', ru: 'Изменить высоту' },
   'Vorherige': { en: 'Previous', ru: 'Предыдущие' },
-  'Nächste': { en: 'Next', ru: 'Следующие' }
+  'Nächste': { en: 'Next', ru: 'Следующие' },
+  'Volle Ansicht': { en: 'Full view', ru: 'Полный вид' },
+  'Zifferblatt': { en: 'Clock face', ru: 'Циферблат' },
+  'Digital': { en: 'Digital', ru: 'Цифровые' },
+  'Min': { en: 'min', ru: 'мин' }
 
 };
 

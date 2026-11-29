@@ -3884,14 +3884,12 @@ body.theme-light .widget-gallery__nav { background: rgba(0, 0, 0, .06); }
 .clock-display.clock-display--iphone { transform: translate(-50%, 0); text-shadow: none; gap: 0; }
 .clock-glass[hidden] { display: none; }
 .cg { display: flex; flex-direction: column; align-items: center; color: var(--cg-color, #f4f4f7); }
-.cg-date { font-family: Inter, -apple-system, 'SF Pro Display', system-ui, sans-serif; font-weight: 600; font-size: max(13px, calc(var(--cg-size, 120px) * .165)); letter-spacing: .005em; line-height: 1.1; margin-bottom: calc(var(--cg-size, 120px) * -.02); opacity: .94; text-shadow: 0 1px 12px rgba(0, 0, 0, .28); white-space: nowrap; }
+.cg-date { position: relative; z-index: 1; font-family: Inter, -apple-system, 'SF Pro Display', system-ui, sans-serif; font-weight: 600; font-size: max(13px, calc(var(--cg-size, 120px) * .15)); letter-spacing: .01em; line-height: 1.1; margin-bottom: calc(var(--cg-pad, 10px) * -1 + var(--cg-size, 120px) * .045); opacity: .95; text-shadow: 0 1px 10px rgba(0, 0, 0, .22); white-space: nowrap; }
 .cg-time { position: relative; }
-.cg-backdrop { position: absolute; inset: 0; opacity: var(--cg-opacity, .85); background: color-mix(in srgb, var(--cg-color, #fff) 6%, transparent); }
-.cg[data-material="frosted"] .cg-backdrop { background: color-mix(in srgb, var(--cg-color, #fff) 24%, transparent); }
+.cg-backdrop { position: absolute; inset: 0; opacity: calc(.35 + var(--cg-opacity, .85) * .65); -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+.cg-backdrop[hidden] { display: none; }
 .cg-svg { position: absolute; inset: 0; overflow: visible; }
-.cg[data-material="liquid"] .cg-svg, .cg[data-material="frosted"] .cg-svg { opacity: var(--cg-opacity, .85); }
-.cg-shadow { fill: #000; }
-.cg[data-material="flat"] .cg-shadow { opacity: .55; }
+.cg-rim[hidden] { display: none; }
 body.theme-light .cg-date { text-shadow: 0 1px 10px rgba(255, 255, 255, .35); }
 .editor-material { display: inline-flex; gap: 2px; padding: 2px; border-radius: 10px; background: rgba(255, 255, 255, .08); }
 .editor-material button { appearance: none; border: 0; padding: 5px 9px; border-radius: 8px; background: transparent; color: rgba(240, 240, 245, .75); font: inherit; font-size: 10.5px; cursor: pointer; white-space: nowrap; }
@@ -3900,3 +3898,75 @@ body.theme-light .cg-date { text-shadow: 0 1px 10px rgba(255, 255, 255, .35); }
 .editor-handle__edge { position: absolute; border-radius: 6px; background: #f0f0f4; border: 3px solid #0b0b0e; box-shadow: 0 2px 8px rgba(0, 0, 0, .6); }
 .editor-handle__edge--x { right: -8px; top: 50%; width: 10px; height: 34px; transform: translateY(-50%); cursor: ew-resize; }
 .editor-handle__edge--y { bottom: -8px; left: 50%; width: 34px; height: 10px; transform: translateX(-50%); cursor: ns-resize; }
+
+/* ------------------------------------------------------------------------
+   Simple widget look (2.6): no colours, no rings or dials – quiet text on
+   the glass, like the earlier widgets, just tidier.
+   ------------------------------------------------------------------------ */
+.hush-widget--simple { --hw-accent: rgba(246, 246, 250, .92); background: rgba(18, 18, 24, .34); }
+body.theme-light .hush-widget--simple { --hw-accent: rgba(20, 20, 26, .86); background: rgba(245, 245, 248, .5); }
+.hws { gap: 8px; padding: 12px 14px; }
+.hws-head { display: flex; align-items: baseline; gap: 8px; min-height: 18px; flex: 0 0 auto; }
+.hws-label { font-size: 12px; font-weight: 600; color: var(--hw-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hws-meta { margin-left: auto; font-size: 10.5px; color: var(--hw-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hws-icon, .hws-preset, .hws-check input { appearance: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+.hws-icon { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: transparent; color: var(--hw-muted); transition: background .16s var(--ease), color .16s var(--ease), transform .16s var(--ease); }
+.hws-icon svg { width: 14px; height: 14px; }
+.hws-icon:hover { background: var(--hw-fill-strong); color: var(--hw-fg); }
+.hws-icon:active, .hws-preset:active { transform: scale(.93); }
+.hws-icon--main { background: var(--hw-fill-strong); color: var(--hw-fg); }
+.hws-icon--main:hover { background: color-mix(in srgb, var(--hw-fg) 22%, transparent); }
+/* Note */
+.hws-note { flex: 1; min-height: 0; width: 100%; resize: none; border: 0; outline: none !important; background: transparent; color: var(--hw-fg); font: inherit; font-size: 13px; line-height: 1.5; padding: 0; -webkit-user-select: text; user-select: text; cursor: text; }
+.hws-note::placeholder { color: var(--hw-faint); }
+/* Tasks */
+.hws-tasks { gap: 0; margin: 0 -4px; padding: 0; }
+.hws-task { gap: 9px; padding: 4px; border-radius: 8px; }
+.hws-check { position: relative; display: grid; place-items: center; flex: 0 0 auto; cursor: pointer; }
+.hws-check input { position: absolute; inset: 0; opacity: 0; }
+.hws-check-box { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--hw-faint); display: grid; place-items: center; color: transparent; transition: background .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease); }
+.hws-check-box svg { width: 11px; height: 11px; stroke-width: 2.6; }
+.hws-check:hover .hws-check-box { border-color: var(--hw-muted); }
+.hws-check input:checked + .hws-check-box { background: var(--hw-fg); border-color: var(--hw-fg); color: rgba(18, 18, 24, .9); }
+body.theme-light .hws-check input:checked + .hws-check-box { color: #fff; }
+.hws-check input:focus-visible + .hws-check-box { outline: 2px solid var(--hw-muted); outline-offset: 2px; }
+.hws .hw-task-remove:hover { color: var(--hw-fg); }
+.hws-empty { margin: auto; font-size: 11.5px; color: var(--hw-faint); }
+.hws-form { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--hw-line); padding-top: 6px; }
+.hws-form input { flex: 1; min-width: 0; border: 0; outline: none !important; background: transparent; color: var(--hw-fg); font: inherit; font-size: 12px; padding: 3px 0; -webkit-user-select: text; user-select: text; }
+.hws-form input::placeholder { color: var(--hw-faint); }
+/* Timer */
+.hws-big { font-family: Inter, -apple-system, 'SF Pro Display', system-ui, sans-serif; font-weight: 300; font-size: clamp(30px, 22cqmin, 54px); line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--hw-fg); white-space: nowrap; }
+.hws-timer-row { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.hws-buttons { display: flex; gap: 6px; }
+.hws-buttons .hws-icon { width: 32px; height: 32px; border-radius: 50%; }
+.hws-bar { flex: 0 0 auto; height: 2px; border-radius: 1px; background: var(--hw-line); overflow: hidden; }
+.hws-bar i { display: block; height: 100%; width: calc(var(--hw-timer, 1) * 100%); background: var(--hw-muted); transition: width .3s linear; }
+.hush-widget--timer.is-finished .hws-big { animation: hw-finish 1.6s ease-in-out 3; }
+.hws-presets { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; }
+.hws-preset { min-width: 26px; padding: 3px 5px; border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--hw-faint); background: transparent; transition: color .16s var(--ease), background .16s var(--ease); }
+.hws-preset:hover { color: var(--hw-fg); }
+.hws-preset.is-active { color: var(--hw-fg); background: var(--hw-fill); }
+.hws-unit { margin-left: auto; font-size: 10px; color: var(--hw-faint); }
+/* Calendar */
+.hws-month { font-size: 13px; color: var(--hw-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hws-month strong { font-weight: 600; color: var(--hw-fg); text-transform: capitalize; }
+.hws-nav { margin-left: auto; display: flex; align-items: center; gap: 0; align-self: center; }
+.hws-nav .hws-icon { width: 22px; height: 22px; }
+.hws-today i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .6; }
+.hws-today.is-away i { opacity: 1; transform: scale(1.3); }
+.hws-cal .hw-cal-day.is-today { color: rgba(18, 18, 24, .92); }
+.hws-cal .hw-cal-day.is-today::before { background: var(--hw-fg); box-shadow: none; }
+body.theme-light .hws-cal .hw-cal-day.is-today { color: #fff; }
+/* World clock (digital) */
+.hws-clock { flex: 1; min-height: 0; display: flex; align-items: baseline; gap: 4px; }
+.hws-clock .hws-big { font-size: clamp(34px, 30cqmin, 64px); }
+.hws-seconds { font-size: 13px; font-weight: 500; color: var(--hw-faint); font-variant-numeric: tabular-nums; }
+.hws-clock .hw-wc-period { font-size: 12px; color: var(--hw-muted); }
+.hws-zone { position: relative; display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; color: var(--hw-faint); cursor: pointer; }
+.hws-zone:hover { color: var(--hw-fg); }
+.hws-zone svg { width: 12px; height: 12px; }
+.hws-zone select { appearance: none; -webkit-appearance: none; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer; padding: 0; }
+.hws-zone select option { color: #16161c; }
+/* iPhone clock in the editor: the thin, light frame of the lock-screen editor. */
+:root[data-clock-style="iphone"] .editor-handle--clock { border: 2px solid rgba(255, 255, 255, .62); border-radius: 26px; background: transparent; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), inset 0 0 22px rgba(255, 255, 255, .06); }

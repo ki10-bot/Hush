@@ -365,7 +365,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -385,8 +385,19 @@ const WIDGET_MIN_SIZES = Object.freeze({
 });
 // Music widgets come in two looks with different minimum sizes.
 const musicMode = (data) => (data?.mode === 'simple' ? 'simple' : 'vinyl');
-const widgetMinW = (type, data) => (type === 'music' ? MUSIC_WIDGET_MIN[musicMode(data)].w : WIDGET_MIN_SIZES[type]?.w || WIDGET_MIN_W);
-const widgetMinH = (type, data) => (type === 'music' ? MUSIC_WIDGET_MIN[musicMode(data)].h : WIDGET_MIN_SIZES[type]?.h || WIDGET_MIN_H);
+// Every widget also comes in a calm, colourless "simple" look.
+const isSimpleWidget = (type, data) => (type === 'music' ? musicMode(data) === 'simple' : data?.look === 'simple');
+const WIDGET_SIMPLE_MIN_SIZES = Object.freeze({
+  timer: { w: 190, h: 150 },
+  calendar: { w: 200, h: 200 },
+  tasks: { w: 200, h: 150 },
+  worldclock: { w: 190, h: 120 }
+});
+const widgetMinSize = (type, data) => (type === 'music'
+  ? MUSIC_WIDGET_MIN[musicMode(data)]
+  : (isSimpleWidget(type, data) ? WIDGET_SIMPLE_MIN_SIZES[type] : WIDGET_MIN_SIZES[type]) || { w: WIDGET_MIN_W, h: WIDGET_MIN_H });
+const widgetMinW = (type, data) => widgetMinSize(type, data).w;
+const widgetMinH = (type, data) => widgetMinSize(type, data).h;
 const WIDGET_DEFAULT_SIZES = Object.freeze({
   music: MUSIC_WIDGET_SIZE,
   note: { w: 270, h: 220 },
@@ -395,16 +406,32 @@ const WIDGET_DEFAULT_SIZES = Object.freeze({
   calendar: { w: 280, h: 280 },
   worldclock: { w: 320, h: 168 }
 });
-const widgetDefaultSize = (type, data) => (type === 'music' && musicMode(data) === 'simple' ? MUSIC_WIDGET_SIMPLE_SIZE : WIDGET_DEFAULT_SIZES[type] || WIDGET_DEFAULT_SIZES.note);
+const WIDGET_SIMPLE_SIZES = Object.freeze({
+  note: { w: 240, h: 190 },
+  tasks: { w: 260, h: 220 },
+  timer: { w: 230, h: 176 },
+  calendar: { w: 250, h: 246 },
+  worldclock: { w: 240, h: 140 }
+});
+const widgetDefaultSize = (type, data) => {
+  if (type === 'music') return musicMode(data) === 'simple' ? MUSIC_WIDGET_SIMPLE_SIZE : MUSIC_WIDGET_SIZE;
+  if (isSimpleWidget(type, data)) return WIDGET_SIMPLE_SIZES[type] || WIDGET_SIMPLE_SIZES.note;
+  return WIDGET_DEFAULT_SIZES[type] || WIDGET_DEFAULT_SIZES.note;
+};
 // The widget gallery in the settings: every kind of widget, music in both looks.
 const WIDGET_GALLERY = Object.freeze([
   { type: 'music', mode: 'vinyl', label: 'Musik', hint: 'Plattenspieler' },
   { type: 'music', mode: 'simple', label: 'Musik', hint: 'Einfach' },
   { type: 'note', label: 'Notiz', hint: 'Gedanken & Ideen' },
+  { type: 'note', mode: 'simple', label: 'Notiz', hint: 'Einfach' },
   { type: 'tasks', label: 'Aufgaben', hint: 'Zum Abhaken' },
+  { type: 'tasks', mode: 'simple', label: 'Aufgaben', hint: 'Einfach' },
   { type: 'timer', label: 'Timer', hint: 'Fokus-Zeit' },
+  { type: 'timer', mode: 'simple', label: 'Timer', hint: 'Einfach' },
   { type: 'calendar', label: 'Kalender', hint: 'Monatsansicht' },
-  { type: 'worldclock', label: 'Weltuhr', hint: 'Andere Zeitzone' }
+  { type: 'calendar', mode: 'simple', label: 'Kalender', hint: 'Einfach' },
+  { type: 'worldclock', label: 'Weltuhr', hint: 'Zifferblatt' },
+  { type: 'worldclock', mode: 'simple', label: 'Weltuhr', hint: 'Digital' }
 ]);
 const WIDGET_TIMEZONES = Object.freeze([
   'Europe/Paris', 'Europe/Berlin', 'Europe/Moscow', 'Europe/London', 'UTC',
@@ -4390,7 +4417,8 @@ function glassClockText(now = new Date()) {
   const value = (type) => parts.find((part) => part.type === type)?.value || '';
   // Like the lock screen: no leading zero for the hour.
   const time = `${String(Number(value('hour')))}:${value('minute')}`;
-  const date = new Intl.DateTimeFormat(lang, { weekday: 'long', day: 'numeric', month: 'long' }).format(now);
+  // Short like the lock screen: "Mon Jan 12", "Mo. 12. Jan.".
+  const date = new Intl.DateTimeFormat(lang, { weekday: 'short', day: 'numeric', month: 'short' }).format(now).replace(/,/g, '').replace(/\s+/g, ' ').trim();
   return { time, date };
 }
 
@@ -5077,6 +5105,7 @@ function sanitizeWidgets(raw) {
     } else if (entry.type === 'music') {
       cleanData = sanitizeMusicWidgetData(data);
     }
+    if (entry.type !== 'music' && data.look === 'simple') cleanData.look = 'simple';
     result.push({ id, type: entry.type, x, y, w, h, data: cleanData });
   }
   return result;
@@ -5187,6 +5216,7 @@ function widgetMarkup(widget) {
   // (right click) or the settings, never by a stray click.
   if (widget.type === 'music') return `${musicWidgetMarkup(musicMode(data))}${resize}`;
   const label = (text) => escapeXml(t(text));
+  if (isSimpleWidget(widget.type, data)) return `${simpleWidgetMarkup(widget, label)}${resize}`;
   let body = '';
   if (widget.type === 'note') {
     body = `
@@ -5269,6 +5299,80 @@ function widgetMarkup(widget) {
   return `${body}${resize}`;
 }
 
+/**
+ * The simple look: no colours, no rings or dials – plain text on the glass,
+ * like the widgets used to be, just tidier. Uses the same hooks as the full
+ * look, so every handler works for both.
+ */
+function simpleWidgetMarkup(widget, label) {
+  const data = widget.data || {};
+  if (widget.type === 'note') {
+    return `
+      <div class="hw hw--note hws" data-widget-role="drag">
+        <div class="hws-head"><span class="hws-label">${label('Notiz')}</span><span class="hws-meta" data-widget-role="note-count">${escapeXml(noteStats(data.text))}</span></div>
+        <textarea class="hws-note" data-widget-role="note" maxlength="4000" spellcheck="false" placeholder="${label('Gedanken, Notizen, Ideen …')}" aria-label="${label('Notiz')}"></textarea>
+      </div>`;
+  }
+  if (widget.type === 'tasks') {
+    const items = Array.isArray(data.items) ? data.items : [];
+    const rows = items.map((item) => `
+        <div class="hw-task hws-task${item.done ? ' is-done' : ''}" data-task-id="${escapeXml(item.id)}">
+          <label class="hws-check"><input type="checkbox" data-widget-role="task-check" ${item.done ? 'checked' : ''} aria-label="${label('Aufgabe erledigt')}"><span class="hws-check-box">${HW_ICONS.check}</span></label>
+          <span class="hw-task-text">${escapeXml(item.text)}</span>
+          <button type="button" class="hw-task-remove" data-task-action="remove" aria-label="${label('Aufgabe entfernen')}" title="${label('Aufgabe entfernen')}">${HW_ICONS.close}</button>
+        </div>`).join('');
+    return `
+      <div class="hw hw--tasks hws" data-widget-role="drag">
+        <div class="hws-head"><span class="hws-label">${label('Aufgaben')}</span><span class="hws-meta" data-widget-role="task-summary"></span></div>
+        <div class="hw-tasks hws-tasks" data-widget-role="tasks">${rows || `<p class="hws-empty">${label('Noch nichts zu tun.')}</p>`}</div>
+        <form class="hws-form" data-widget-role="task-form">
+          <input type="text" data-widget-role="task-input" maxlength="140" autocomplete="off" spellcheck="false" placeholder="${label('Neue Aufgabe')}" aria-label="${label('Neue Aufgabe')}">
+          <button type="submit" class="hws-icon" aria-label="${label('Aufgabe hinzufügen')}" title="${label('Aufgabe hinzufügen')}">${HW_ICONS.plus}</button>
+        </form>
+      </div>`;
+  }
+  if (widget.type === 'timer') {
+    const presets = TIMER_PRESETS.map((value) => `<button type="button" class="hws-preset${Number(data.minutes) === value ? ' is-active' : ''}" data-widget-action="timer-preset" data-minutes="${value}" aria-pressed="${Number(data.minutes) === value}">${value}</button>`).join('');
+    return `
+      <div class="hw hw--timer hws" data-widget-role="drag">
+        <div class="hws-head"><span class="hws-label">${label('Timer')}</span><span class="hws-meta" data-widget-role="timer-state"></span></div>
+        <div class="hws-timer-row">
+          <span class="hws-big" data-widget-role="timer-display">${formatTimer(data.remaining)}</span>
+          <div class="hws-buttons">
+            <button type="button" class="hws-icon" data-widget-action="timer-reset" aria-label="${label('Zurücksetzen')}" title="${label('Zurücksetzen')}">${HW_ICONS.reset}</button>
+            <button type="button" class="hws-icon hws-icon--main" data-widget-action="timer-start" aria-label="${label(data.running ? 'Pause' : 'Start')}" title="${label(data.running ? 'Pause' : 'Start')}">${HW_ICONS[data.running ? 'pause' : 'play']}</button>
+          </div>
+        </div>
+        <div class="hws-bar" aria-hidden="true"><i></i></div>
+        <div class="hws-presets" role="group" aria-label="${label('Minuten')}">${presets}<span class="hws-unit">${label('Min')}</span></div>
+      </div>`;
+  }
+  if (widget.type === 'calendar') {
+    return `
+      <div class="hw hw--calendar hws" data-widget-role="drag">
+        <div class="hws-head">
+          <span class="hws-month"><strong data-cal="month"></strong> <span data-cal="year"></span></span>
+          <span class="hws-nav">
+            <button type="button" class="hws-icon" data-widget-action="cal-prev" aria-label="${label('Vorheriger Monat')}" title="${label('Vorheriger Monat')}">${HW_ICONS.prev}</button>
+            <button type="button" class="hws-icon hws-today" data-widget-action="cal-today" aria-label="${label('Heute')}" title="${label('Heute')}"><i></i></button>
+            <button type="button" class="hws-icon" data-widget-action="cal-next" aria-label="${label('Nächster Monat')}" title="${label('Nächster Monat')}">${HW_ICONS.next}</button>
+          </span>
+        </div>
+        <div class="hw-cal-grid hws-cal" data-widget-role="calendar"></div>
+      </div>`;
+  }
+  if (widget.type === 'worldclock') {
+    const zones = WIDGET_TIMEZONES.map((zone) => `<option value="${escapeXml(zone)}" ${zone === data.zone ? 'selected' : ''}>${escapeXml(zoneCity(zone))}</option>`).join('');
+    return `
+      <div class="hw hw--worldclock hws" data-widget-role="drag">
+        <div class="hws-head"><span class="hws-label" data-widget-role="worldclock-city">${escapeXml(zoneCity(data.zone))}</span><span class="hws-meta" data-widget-role="worldclock-diff"></span></div>
+        <div class="hws-clock"><span class="hws-big" data-widget-role="worldclock-time">--:--</span><span class="hws-seconds" data-widget-role="worldclock-seconds">00</span></div>
+        <label class="hws-zone">${HW_ICONS.globe}<select data-widget-role="worldclock-zone" aria-label="${label('Zeitzone')}">${zones}</select></label>
+      </div>`;
+  }
+  return '';
+}
+
 function renderWidgets() {
   if (!refs.widgetLayer) return;
   refs.widgetLayer.innerHTML = '';
@@ -5278,7 +5382,7 @@ function renderWidgets() {
     return;
   }
   state.widgets.forEach((widget, index) => {
-    const node = el('section', `hush-widget hush-widget--${widget.type}`);
+    const node = el('section', `hush-widget hush-widget--${widget.type}${isSimpleWidget(widget.type, widget.data) && widget.type !== 'music' ? ' hush-widget--simple' : ''}`);
     node.dataset.widgetId = widget.id;
     node.style.zIndex = String(index + 1);
     node.innerHTML = widgetMarkup(widget);
@@ -5398,6 +5502,8 @@ function paintWorldClock(node, zone, now) {
         }
       }
       if (diff) diff.textContent = zoneDifference(now, zone);
+      const secondsLabel = $('[data-widget-role="worldclock-seconds"]', node);
+      if (secondsLabel) secondsLabel.textContent = String(parts.second).padStart(2, '0');
       const seconds = parts.second + now.getMilliseconds() / 1000;
       node.style.setProperty('--hw-h', `${((parts.hour % 12) + parts.minute / 60) * 30}deg`);
       node.style.setProperty('--hw-m', `${(parts.minute + seconds / 60) * 6}deg`);
@@ -5542,7 +5648,10 @@ function addWidget(type, options = {}) {
     return null;
   }
   const data = defaultWidgetData(type);
-  if (type === 'music' && options.mode === 'simple') data.mode = 'simple';
+  if (options.mode === 'simple') {
+    if (type === 'music') data.mode = 'simple';
+    else data.look = 'simple';
+  }
   const size = widgetDefaultSize(type, data);
   const step = state.widgets.length % 4;
   const vw = window.innerWidth || 1280;
@@ -5585,6 +5694,22 @@ function setMusicWidgetMode(id, mode) {
   renderWidgets();
 }
 
+/** Switches a (non-music) widget between the full and the simple look. */
+function setWidgetLook(id, simple) {
+  const widget = findWidget(id);
+  if (!widget || widget.type === 'music') return;
+  if (isSimpleWidget(widget.type, widget.data) === simple) return;
+  const data = { ...(widget.data || {}) };
+  if (simple) data.look = 'simple';
+  else delete data.look;
+  widget.data = data;
+  const size = widgetDefaultSize(widget.type, data);
+  widget.w = size.w;
+  widget.h = size.h;
+  persist();
+  renderWidgets();
+}
+
 function showWidgetContextMenu(x, y, widget) {
   const items = [];
   if (widget.type === 'music') {
@@ -5593,6 +5718,12 @@ function showWidgetContextMenu(x, y, widget) {
       ? { label: 'Plattenspieler-Ansicht', icon: 'player', action: () => setMusicWidgetMode(widget.id, 'vinyl') }
       : { label: 'Einfache Ansicht', icon: 'player', action: () => setMusicWidgetMode(widget.id, 'simple') });
     items.push({ label: 'Player öffnen', icon: 'player', action: () => togglePlayer(true) });
+    items.push({ separator: true });
+  } else {
+    const simple = isSimpleWidget(widget.type, widget.data);
+    items.push(simple
+      ? { label: 'Volle Ansicht', icon: 'widgets', action: () => setWidgetLook(widget.id, false) }
+      : { label: 'Einfache Ansicht', icon: 'widgets', action: () => setWidgetLook(widget.id, true) });
     items.push({ separator: true });
   }
   items.push({ label: 'Standardgröße', icon: 'grid', action: () => {
@@ -5645,6 +5776,7 @@ function syncWidgetsPane() {
 function galleryPreviewWidget(entry) {
   const data = defaultWidgetData(entry.type);
   if (entry.type === 'music') data.mode = entry.mode === 'simple' ? 'simple' : 'vinyl';
+  else if (entry.mode === 'simple') data.look = 'simple';
   if (entry.type === 'note') data.text = t('Ideen fürs Wochenende:\n– Bücher zurückbringen\n– Neue Platte anhören');
   if (entry.type === 'tasks') {
     data.items = [
@@ -5662,7 +5794,7 @@ function galleryPreviewWidget(entry) {
 /** A real widget, filled with sample content; used for previews and the drag ghost. */
 function buildWidgetPreview(entry) {
   const widget = galleryPreviewWidget(entry);
-  const node = el('section', `hush-widget hush-widget--${widget.type} is-preview`);
+  const node = el('section', `hush-widget hush-widget--${widget.type}${isSimpleWidget(widget.type, widget.data) && widget.type !== 'music' ? ' hush-widget--simple' : ''} is-preview`);
   node.style.width = `${widget.w}px`;
   node.style.height = `${widget.h}px`;
   node.innerHTML = widgetMarkup(widget);
@@ -5703,7 +5835,7 @@ function renderWidgetGallery(pane) {
     card.tabIndex = 0;
     card.dataset.galleryType = entry.type;
     if (entry.mode) card.dataset.galleryMode = entry.mode;
-    const name = `${t(entry.label)}${entry.type === 'music' ? ` – ${t(entry.hint)}` : ''}`;
+    const name = `${t(entry.label)}${entry.type === 'music' || entry.mode === 'simple' ? ` – ${t(entry.hint)}` : ''}`;
     card.setAttribute('aria-label', `${name}: ${t('auf den Desktop ziehen oder klicken')}`);
     card.title = card.getAttribute('aria-label');
     const stage = el('div', 'wg-stage');

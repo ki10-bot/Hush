@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.5.0
+# Browser acceptance · Hush 2.6.0
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -48,15 +48,18 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Simple music view (iPhone-like, no record): cover, title, artist, heart, previous/play/next, volume; not smaller than 296 × 200. Switching views keeps favourites.
 - [ ] When nothing plays, both music views show "recently played": three songs at a time with a button on each side that pages by three; a click plays the song. The player in the Dock shows a smaller version above its controls.
 - [ ] Settings → Musik → Zuletzt gespielt: 3–40 songs (default 10); lowering it trims the list immediately; "Verlauf löschen" empties it. The list is shared by the Hush screen and the Dock on websites.
+- [ ] Every widget also comes in a simple version (gallery card "· Einfach" / "· Digital"): no colours, only white/grey, flatter like the 2.4 widgets. Note with a word count; tasks with square boxes; timer with big digits, a thin bar and presets as text; calendar with today as a white circle; world clock as a **digital** clock (time, seconds, city, difference), not analogue.
+- [ ] Right-click on a widget switches between "Einfache Ansicht" and "Volle Ansicht"; the content (text, tasks, timer, zone) stays and the size jumps to the new default size. The setting survives a reload and the JSON backup.
 - [ ] No Battery, Quick links or Counter widget remains in the UI, search, commands, backup or CSS.
 - [ ] Widgets start empty, can be dragged and resized, and persist after reload.
 - [ ] JSON backup export and restore keep settings, shortcuts, Dock pins, widgets and Spaces.
 
 ## iPhone clock
 
-- [ ] Settings → Uhr-Stil → iPhone replaces the clock with big lock-screen numerals (no leading zero) and the long date above. The own-font options disappear; Material (Liquid Glass, Milchglas, Flach), Dicke (Ultradünn–Schwarz), Uhr-Transparenz (0–85 %) and Höhe appear.
-- [ ] Liquid Glass bends the wallpaper behind the digits like real glass with a light edge and soft shadow; frosted glass blurs it; flat is plain colour. Transparency changes all three live.
-- [ ] Editor: in iPhone style the clock has a grip on the right (width/size) and at the bottom (height). Height stops at 220 %, roughly the tallest iPhone setting. The Editor bar has the material buttons and the height slider.
+- [ ] Settings → Uhr-Stil → iPhone replaces the clock with big lock-screen numerals (no leading zero) and the short date (e.g. "Mo. 29. Nov.") just above. The own-font options disappear; Material (Liquid Glass, Milchglas, Flach), Dicke (Ultradünn–Schwarz), Uhr-Transparenz (0–85 %) and Höhe appear.
+- [ ] **Height like on the iPhone:** pulling the bottom grip makes the digits taller and narrower *in their shape* – the straight strokes grow, the curves of 0/6/8/9 stay round, the stroke width stays the same and the two colon dots stay perfectly round (they only move apart). Nothing looks squashed or stretched like an image. The weight (Dicke) changes the stroke thickness.
+- [ ] Liquid Glass is almost clear: the wallpaper is bent at the rounded edges of every stroke (a red hill behind the digits shows a bright, curved rim), with a thin light top edge and a soft shade at the bottom; frosted glass blurs and lightens the wallpaper like the tinted iPhone variant; flat is plain colour. Transparency changes all three live.
+- [ ] Editor: in iPhone style the clock gets a thin, light, rounded frame like the iPhone lock-screen editor, a grip on the right (width/size) and at the bottom (height). Height stops at 220 %, roughly the tallest iPhone setting. The Editor bar has the material buttons and the height slider.
 - [ ] Switching back to Klassisch restores the previous clock and font exactly.
 
 ## Hush Spaces
