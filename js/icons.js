@@ -71,27 +71,54 @@ export function monogramDataUrl(label = '', seed = '') {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-function detectDarkFavicon(img, wrap) {
+// Returns true for dark, colourless icons (e.g. a black logo) that would vanish
+// on a dark background, false for everything else, and null when the pixels
+// can't be read (cross-origin favicons taint the canvas).
+function isDarkMonochromeFavicon(img) {
   try {
     const canvas = document.createElement('canvas');
     canvas.width = 24;
     canvas.height = 24;
-    const ctx = canvas.getContext('2d');
-    if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') return;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') return null;
     ctx.drawImage(img, 0, 0, 24, 24);
     const data = ctx.getImageData(0, 0, 24, 24).data;
     let luminance = 0;
     let count = 0;
+    let colorful = 0;
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] < 24) continue;
-      luminance += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      luminance += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (Math.max(r, g, b) - Math.min(r, g, b) > 40) colorful += 1;
       count += 1;
     }
-    if (count && luminance / count < 92) wrap.classList.add('is-dark-favicon');
-    else wrap.classList.remove('is-dark-favicon');
+    if (!count) return false;
+    // Saturated brand colours (YouTube red, etc.) have a low luminance but
+    // must keep their colour — only neutral, dark icons get turned white.
+    return luminance / count < 92 && colorful / count < 0.12;
   } catch {
-    
+    return null;
   }
+}
+
+function detectDarkFavicon(img, wrap, probeUrl = '') {
+  const apply = (dark) => wrap.classList.toggle('is-dark-favicon', dark === true);
+  const result = isDarkMonochromeFavicon(img);
+  if (result !== null || !probeUrl || probeUrl === img.currentSrc || probeUrl === img.src) {
+    apply(result);
+    return;
+  }
+  // The visible icon came from an open tab (cross-origin). Classify the
+  // browser's cached copy instead so the icon looks the same whether or not
+  // the site is currently open.
+  const probe = new Image();
+  probe.decoding = 'async';
+  probe.onload = () => apply(isDarkMonochromeFavicon(probe));
+  probe.onerror = () => apply(false);
+  probe.src = probeUrl;
 }
 
 export function appIcon(item = {}, size = 56) {
@@ -130,7 +157,7 @@ export function appIcon(item = {}, size = 56) {
   img.addEventListener('error', next);
   img.addEventListener('load', () => {
     wrap.classList.add('has-favicon');
-    detectDarkFavicon(img, wrap);
+    detectDarkFavicon(img, wrap, local || '');
   });
   wrap.append(img);
   next();
