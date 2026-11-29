@@ -20,6 +20,12 @@
 // Colours come from the cover (see palette.js) and blend over when the song
 // changes.
 
+// How strongly the visuals answer the music. SENSITIVITY scales the
+// continuous movement (kick, snare, hat); REACTION scales the one-off
+// reactions fired on each beat (ripples, plucked strings, echo rings).
+export const SENSITIVITY = 1.9;
+export const REACTION = 1.4;
+
 export const VISUAL_MODES = Object.freeze(['horizon', 'strings', 'spectrum', 'ring', 'edge', 'off']);
 
 const TAU = Math.PI * 2;
@@ -115,15 +121,15 @@ export function createConductor() {
       const known = win.known;
       const beating = known && !win.silent;
       // Fast attack when music starts, gentle release when it stops.
-      level = lerp(level, playing ? 1 : 0, 1 - Math.exp(-dt / (playing ? 180 : 600)));
+      level = lerp(level, playing ? 1 : 0, 1 - Math.exp(-dt / (playing ? 90 : 600)));
       // Beat presence fades in and out with intros and breaks.
-      presence = lerp(presence, playing && beating ? 1 : 0, 1 - Math.exp(-dt / (beating ? 120 : 700)));
+      presence = lerp(presence, playing && beating ? 1 : 0, 1 - Math.exp(-dt / (beating ? 60 : 700)));
       const beatMs = beating ? Math.max(180, win.t1 - win.t0) : 500;
       const frac = beating ? clamp((position - win.t0) / beatMs, 0, 0.9999) : 0;
       const beatIndex = beating ? win.index : 0;
       const inBar = ((beatIndex % 4) + 4) % 4;
       const intensity = clamp(Number(view?.grid?.intensity) || 0.9, 0.5, 1.25);
-      const gain = (reduce ? 0.35 : 1) * level * presence * intensity * (win.guess ? 0.85 : 1);
+      const gain = SENSITIVITY * (reduce ? 0.35 : 1) * level * presence * intensity * (win.guess ? 0.85 : 1);
       const since = frac * beatMs;
       // Instant attack, decay in ~a fifth of a beat: the picture snaps.
       const tau = clamp(beatMs * 0.18, 55, 130);
@@ -304,7 +310,7 @@ export function createMusicVisuals(options) {
     const origin = options.origin?.();
     const cx = origin?.x ?? width / 2;
     if (sig.onBeat) {
-      ripples.push({ born: now, strength: sig.accent * clamp(sig.presence, 0, 1), x: cx });
+      ripples.push({ born: now, strength: REACTION * sig.accent * clamp(sig.presence, 0, 1), x: cx });
       if (ripples.length > 8) ripples.shift();
     }
     const life = 900;
@@ -361,13 +367,13 @@ export function createMusicVisuals(options) {
     const gap = (height * 0.36) / (count - 1);
     if (sig.onBeat) {
       const strong = sig.inBar === 0 || sig.inBar === 2;
-      plucks.push({ s: count - 1, born: now, amp: 34 * sig.accent, n: 1, f: 5.2 });
-      if (strong) plucks.push({ s: count - 2, born: now, amp: 20, n: 2, f: 6.4 });
-      if (!strong) plucks.push({ s: 2, born: now, amp: 22, n: 3, f: 8.2 });
+      plucks.push({ s: count - 1, born: now, amp: REACTION * 34 * sig.accent, n: 1, f: 5.2 });
+      if (strong) plucks.push({ s: count - 2, born: now, amp: REACTION * 20, n: 2, f: 6.4 });
+      if (!strong) plucks.push({ s: 2, born: now, amp: REACTION * 22, n: 3, f: 8.2 });
     }
     // Hats: a tiny flick on the top string on every off-beat.
     if (sig.beating && sig.frac > 0.5 && sig.frac < 0.5 + 0.06 && !plucks.some((p) => p.hat && now - p.born < 120)) {
-      plucks.push({ s: 0, born: now, amp: 6, n: 4, f: 11, hat: true });
+      plucks.push({ s: 0, born: now, amp: REACTION * 6, n: 4, f: 11, hat: true });
     }
     plucks = plucks.filter((p) => now - p.born < 1500).slice(-24);
     const calm = sig.beating ? 0 : breathe();
@@ -390,7 +396,7 @@ export function createMusicVisuals(options) {
         }
         points.push([x, y0 + y]);
       }
-      const alpha = 0.16 + sig.level * 0.14 + Math.min(0.55, energy * 0.5);
+      const alpha = 0.16 + sig.level * 0.14 + Math.min(0.8, energy * 0.5);
       drawGlowLine(points, s, alpha, 1 + Math.min(1.2, energy));
     }
     ctx.restore();
@@ -450,7 +456,7 @@ export function createMusicVisuals(options) {
     const cy = height * 0.5;
     const base = Math.min(width, height) * 0.17;
     if (sig.onBeat) {
-      echoes.push({ born: now, strength: sig.accent });
+      echoes.push({ born: now, strength: REACTION * sig.accent });
       if (echoes.length > 6) echoes.shift();
     }
     echoes = echoes.filter((e) => now - e.born < 1100);
@@ -540,7 +546,7 @@ export function createMusicVisuals(options) {
     colors = currentColors();
     const position = stepClock(dt, now);
     const sig = conductor.step(view, position, dt, reduce);
-    options.onSignal?.({ beat: sig.kick, energy: sig.level });
+    options.onSignal?.({ beat: clamp(sig.kick, 0, 1), energy: sig.level });
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
