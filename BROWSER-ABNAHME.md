@@ -5,6 +5,8 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 ## Startup and Wallpaper
 
 - [ ] A reload starts with no Settings window open; the desktop is calm and empty of popups.
+- [ ] A new tab fades in softly from black; the default wallpaper never flashes before the saved one.
+- [ ] With a custom image, wallpaper pack or video, the first visible frame is already the chosen wallpaper.
 - [ ] Dark, light and color wallpapers keep their selected index per theme; no `dark1.webp`, black fallback or zoom-pop appears.
 - [ ] Parallax follows the pointer subtly without black edges; reduced motion and the Parallax switch override every transform.
 - [ ] The transparent HUSH wordmark sits in the Settings header with the tiny `2.1.3` version beside it; there is no black badge or eyebrow.
@@ -13,10 +15,19 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 
 - [ ] Traffic lights, X, Escape and whole-window close all close Settings; it does not intermittently reappear or vanish on drag release.
 - [ ] The Settings window uses transparent glass and closes only through its own controls.
+- [ ] Settings opens and closes with the same soft fade-and-scale as the Explorer, never instantly.
+- [ ] A minimized Settings window is restored, not closed, by its Dock icon.
 - [ ] Window focus keeps the last-used window in the foreground; dragging does not make windows vanish.
 - [ ] The Editor tab activates the stage and the clock can be dragged and resized.
 - [ ] Explorer Back, Forward, sidebar, breadcrumbs, search, view switching and refresh work.
 - [ ] Edge and corner snapping show a neutral monochrome preview and settle smoothly.
+
+## Dock and Icons
+
+- [ ] With Dock auto-hide on, the Dock appears when the pointer is within about 64 px of its edge.
+- [ ] The Dock stays visible while the pointer is on or just around it and hides after a short delay.
+- [ ] Colorful favicons (YouTube, Netflix) keep their colors whether or not the site is open in a tab.
+- [ ] Dark, colorless favicons (e.g. GitHub) are lightened consistently on dark backgrounds.
 
 ## Widgets and Backup
 
