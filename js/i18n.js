@@ -425,6 +425,7 @@ const M = {
   'Spektrum': { en: 'Spectrum', ru: 'Спектр' },
   'Ring': { en: 'Ring', ru: 'Кольцо' },
   'Lichtkante': { en: 'Edge glow', ru: 'Светлая кромка' },
+  'Echte Schläge dieser Aufnahme – tippe einmal auf den Schlag, falls das Video versetzt beginnt': { en: 'Real beats of this recording – tap once on the beat if the video starts offset', ru: 'Настоящие доли этой записи — нажмите один раз в долю, если видео начинается со сдвигом' },
   'Takt tippen': { en: 'Tap the beat', ru: 'Отстучать такт' },
   'Tippen …': { en: 'Tapping …', ru: 'Нажимайте …' },
   'Takt angeglichen.': { en: 'Beat aligned.', ru: 'Такт выровнен.' },

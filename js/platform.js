@@ -206,6 +206,9 @@ export const api = {
     try {
       return await invoke(chromeApi.storage.local, 'set', object);
     } catch (error) {
+      // After the extension was reloaded, an old Hush tab can't save any more;
+      // that's expected and not worth a warning.
+      if (/context invalidated/i.test(String(error?.message || error))) return;
       console.warn('Hush: Einstellungen konnten nicht gespeichert werden.', error);
     }
   },

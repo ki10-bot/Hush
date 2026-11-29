@@ -1,6 +1,7 @@
 import { parsePlayerLink, oembedUrl, trackKeyFor } from './js/player/links.js';
 import { paletteFromBlob, samePalette } from './js/player/palette.js';
 import { lookupBpm } from './js/player/bpm.js';
+import { lookupBeats, BEATS_KEY, BEATS_LIMIT } from './js/player/beats.js';
 
 const OFFSCREEN_URL = 'offscreen.html';
 const PLAYER_CONFIG_KEY = 'hush-player:v1';
@@ -290,6 +291,7 @@ async function playerCommand(cmd, payload = {}) {
 const TEMPO_LIMIT = 300;
 const PALETTE_LIMIT = 60;
 const enriching = new Set();
+const beatsFailed = new Map();
 
 function trimTempo(tempo) {
   const keys = Object.keys(tempo);
@@ -357,11 +359,42 @@ function enrich(live) {
   }
   const title = live.title || live.metaTitle;
   if (!title) return;
-  const key = trackKeyFor(live);
+  let base = live;
+  if (!live.key) {
+    const parsed = parsePlayerLink(live.url);
+    if (!parsed.ok) return;
+    base = { ...live, key: parsed.link.key, kind: parsed.link.kind };
+  }
+  const key = trackKeyFor(base);
+  if (!key) return;
+  const song = { title, artist: live.artist || live.metaArtist || '', duration: live.duration || 0 };
+  // Beat positions need the length to pick the right cut; wait for it.
+  if (song.duration > 0 && !(Date.now() - (beatsFailed.get(key) || 0) < 120000)) {
+    once(`beats:${key}`, async () => {
+      const config = await getConfig();
+      if (config.autoTempo === false) return;
+      const stored = (await chrome.storage.local.get(BEATS_KEY))[BEATS_KEY] || {};
+      const known = stored[key];
+      if (known && (known.beats || Date.now() - (known.checked || 0) < 3 * 86400000)) return;
+      let result = null;
+      try {
+        result = await lookupBeats(song);
+      } catch {
+        beatsFailed.set(key, Date.now()); // offline or rate-limited: retry in a while
+        return;
+      }
+      const fresh = (await chrome.storage.local.get(BEATS_KEY))[BEATS_KEY] || {};
+      delete fresh[key];
+      fresh[key] = result ? { ...result, at: Date.now() } : { checked: Date.now() };
+      const keys = Object.keys(fresh);
+      if (keys.length > BEATS_LIMIT) keys.slice(0, keys.length - BEATS_LIMIT).forEach((old) => delete fresh[old]);
+      await chrome.storage.local.set({ [BEATS_KEY]: fresh });
+    });
+  }
   once(`tempo:${key}`, async () => {
     const config = await getConfig();
     if (config.autoTempo === false || config.tempo?.[key]) return;
-    const bpm = await lookupBpm({ title, artist: live.artist || live.metaArtist || '', duration: live.duration || 0 });
+    const bpm = await lookupBpm(song);
     const fresh = await getConfig();
     if (fresh.tempo?.[key]) return; // tapped in the meantime
     const tempo = { ...(fresh.tempo || {}) };

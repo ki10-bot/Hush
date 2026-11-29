@@ -77,7 +77,8 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Reduced motion (system or "Animationen" off) keeps the visuals calm (no ripples, slower motion).
 - [ ] `newtab.html#app=player` opens the player.
 - [ ] Effects: Horizon (default), Strings, Spectrum, Ring, Edge glow, Off. Aurora, Pulse and Fireflies are gone; old settings switch to Horizon.
-- [ ] With a known tempo the effects hit exactly on the beat (kick on every beat, accents on 1 and 3); without a tempo they only breathe slowly and never move off-beat.
+- [ ] For songs in AcousticBrainz (most releases up to 2022) the tempo button shows a green dot: the effects hit the recording's real beats, go quiet in intros, breaks and outros and follow tempo changes. If a music video starts with an extra intro, one tap on the beat aligns it.
+- [ ] Without that data the tempo comes from Deezer (or tapping); without any tempo the effects only breathe slowly and never move off-beat.
 - [ ] The tempo is looked up automatically (Settings → Tempo automatisch erkennen); the tempo button shows the BPM. One tap on the beat aligns the phase, three or more taps set a new tempo.
 - [ ] Effect colours come from the cover/thumbnail of the playing track and blend over ~1.4 s when the track changes; grey covers give calm neutral colours.
 
@@ -90,6 +91,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] The gear circle at the top-right appears on hover and offers: never on this website, hide for now (back after reload) and never on any website.
 - [ ] Hidden websites are listed in Settings → Dock auf Websites and can be restored there; the main switch re-enables the dock everywhere.
 - [ ] Fullscreen video hides the dock; page styles never leak into the dock and vice versa.
+- [ ] Reloading or updating the extension leaves no errors from already open pages; they simply show the dock again after their next reload.
 - [ ] The page cannot see the user's dock items: icons are data URLs and the shadow root is closed.
 
 ## Opening a site
@@ -101,7 +103,9 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 
 - [ ] The pin button (last icon) pins exactly the current page URL (without #fragment); it then shows the pinned state and unpins on the next click. The pin appears immediately on websites and in Hush.
 - [ ] With auto-hide the dock hides after 240 ms (25 % faster than on the start screen).
-- [ ] Accidental reveal: after the dock popped up and the pointer left quickly (or the page was clicked right below it) once or twice, the dock needs a longer rest at the very bottom edge to appear, so page elements underneath stay clickable. Using the dock on purpose, or ~25 s of quiet, makes it relaxed again.
+- [ ] The dock only appears when the pointer reaches the very bottom edge (or leaves the window through it); elements 10–80 px above the bottom of a page stay clickable without the dock popping up.
+- [ ] Clicks on the dock's glass between the icons, and clicks while it fades out, reach the page underneath.
+- [ ] Accidental reveal: after the dock popped up and the pointer left without touching an icon (or the page was clicked right below it), the dock needs a rest at the very bottom edge (300 ms, then 700 ms). Using the dock on purpose, or ~30 s of quiet, makes it relaxed again.
 
 ## Safety
 

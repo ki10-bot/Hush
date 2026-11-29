@@ -3379,6 +3379,8 @@ body.reduced-motion .hush-player { transition-duration: .01s !important; }
 .hush-player__tempo:hover:not(:disabled) { color: #fff; border-color: rgba(255, 255, 255, .35); }
 .hush-player__tempo:active:not(:disabled) { transform: scale(.95); }
 .hush-player__tempo:disabled { opacity: .4; cursor: default; }
+.hush-player__tempo.is-grid { border-color: rgba(140, 220, 170, .45); }
+.hush-player__tempo.is-grid::before { content: ''; width: 6px; height: 6px; margin-right: 2px; border-radius: 50%; background: #8cdcaa; box-shadow: 0 0 6px rgba(140, 220, 170, .8); }
 
 .hush-player__hint {
   margin: -2px 0 0;

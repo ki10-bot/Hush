@@ -45,6 +45,10 @@ export function createPlayerHost(container, emit, options = {}) {
   function update(patch, force = false) {
     const before = state;
     state = { ...state, ...patch };
+    // positionAt is when `position` was true. Other updates must not
+    // re-stamp an old position, or listeners would think time stood still.
+    if (patch.position !== undefined) state.positionAt = patch.positionAt || Date.now();
+    else if (before.status !== 'playing' || !before.positionAt) state.positionAt = Date.now();
     const important = force
       || before.status !== state.status
       || before.title !== state.title
@@ -55,7 +59,7 @@ export function createPlayerHost(container, emit, options = {}) {
       || before.preview !== state.preview
       || Math.abs((before.duration || 0) - (state.duration || 0)) > 1500
       || Math.abs((before.position || 0) - (state.position || 0)) > 4000;
-    emit?.({ ...state, positionAt: Date.now() }, important);
+    emit?.({ ...state }, important);
   }
 
   function destroy() {
@@ -128,7 +132,7 @@ export function createPlayerHost(container, emit, options = {}) {
 
   return {
     command,
-    getState: () => ({ ...state, positionAt: Date.now() }),
+    getState: () => ({ ...state, positionAt: state.positionAt || Date.now() }),
     hasTrack: () => !!engine,
     destroy
   };
@@ -142,8 +146,19 @@ function makeFrame(ctx, src) {
   frame.width = '480';
   frame.height = '270';
   frame.src = src;
+  // Until the embed has loaded, the frame still shows about:blank with the
+  // extension's origin; posting to it then only produces console errors.
+  frame._hushLoaded = false;
+  frame.addEventListener('load', () => { frame._hushLoaded = true; });
   ctx.container.append(frame);
   return frame;
+}
+
+function sender(frame, embedOrigin) {
+  return (message) => {
+    if (!frame._hushLoaded || !frame.contentWindow) return;
+    try { frame.contentWindow.postMessage(message, embedOrigin); } catch {}
+  };
 }
 
 function listen(frame, embedOrigin, onMessage) {
@@ -178,8 +193,9 @@ function youtubeEngine(ctx) {
   let wantPlay = ctx.autoplay;
   let skipTimer = 0;
   let stopAutoplay = () => {};
-  const post = (func, args = []) => frame.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args, id: 1, channel: 'widget' }), embedOrigin);
-  const hello = () => frame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), embedOrigin);
+  const send = sender(frame, embedOrigin);
+  const post = (func, args = []) => send(JSON.stringify({ event: 'command', func, args, id: 1, channel: 'widget' }));
+  const hello = () => send(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }));
 
   let helloTimer = 0;
   frame.addEventListener('load', () => {
@@ -218,7 +234,13 @@ function youtubeEngine(ctx) {
     if (msg.event !== 'infoDelivery' && msg.event !== 'initialDelivery') return;
     const info = msg.info && typeof msg.info === 'object' ? msg.info : {};
     const patch = {};
-    if (finite(info.currentTime)) patch.position = Math.round(info.currentTime * 1000);
+    if (finite(info.currentTime)) {
+      patch.position = Math.round(info.currentTime * 1000);
+      // When YouTube says when it sampled the time, use that: the beat clock
+      // of the visuals is only as good as this timestamp.
+      const sampled = Number(info.currentTimeLastUpdated_) * 1000;
+      if (finite(sampled) && sampled > 0 && Math.abs(Date.now() - sampled) < 2000) patch.positionAt = Math.round(sampled);
+    }
     if (finite(info.duration) && info.duration > 0) patch.duration = Math.round(info.duration * 1000);
     if (typeof info.playerState === 'number' && YT_STATES[info.playerState]) {
       patch.status = YT_STATES[info.playerState];
@@ -263,7 +285,8 @@ function soundcloudEngine(ctx) {
   let ready = false;
   let finishTimer = 0;
   let stopAutoplay = () => {};
-  const post = (method, value) => frame.contentWindow?.postMessage(JSON.stringify(value === undefined ? { method } : { method, value }), embedOrigin);
+  const send = sender(frame, embedOrigin);
+  const post = (method, value) => send(JSON.stringify(value === undefined ? { method } : { method, value }));
 
   frame.addEventListener('load', () => {
     // Ask for "ready" in case the widget only announces it to listeners.
@@ -353,7 +376,7 @@ function spotifyEngine(ctx) {
   let lastPosition = 0;
   let wasPlaying = false;
   let stopAutoplay = () => {};
-  const post = (message) => frame.contentWindow?.postMessage(message, embedOrigin);
+  const post = sender(frame, embedOrigin);
 
   const unlisten = listen(frame, embedOrigin, (msg) => {
     if (!msg || typeof msg !== 'object') return;

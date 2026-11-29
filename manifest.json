@@ -78,6 +78,8 @@
     "https://i.ytimg.com/*",
     "https://*.sndcdn.com/*",
     "https://i.scdn.co/*",
-    "https://*.spotifycdn.com/*"
+    "https://*.spotifycdn.com/*",
+    "https://musicbrainz.org/*",
+    "https://acousticbrainz.org/*"
   ]
 }

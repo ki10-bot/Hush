@@ -64,7 +64,11 @@ function scopeCss(text) {
 const OWN_CSS = `
 :host { all: initial !important; position: fixed !important; left: 0 !important; top: 0 !important; width: 0 !important; height: 0 !important; z-index: 2147483646 !important; display: block !important; }
 .hush-root { position: static !important; width: 0 !important; height: 0 !important; min-height: 0 !important; overflow: visible !important; background: none !important; margin: 0 !important; padding: 0 !important; color: var(--text); font-size: 13px; line-height: normal; }
-.hush-root .dock-wrap { pointer-events: auto; }
+.hush-root .dock-wrap, .hush-root .dock, .hush-root.dock-autohide.dock-visible .dock-wrap { pointer-events: none !important; }
+.hush-root .dock-item, .hush-root .webdock-gear { pointer-events: auto; }
+.hush-root.dock-autohide:not(.dock-visible) .dock-item, .hush-root.dock-autohide:not(.dock-visible) .webdock-gear,
+.hush-root.dock-leaving .dock-item, .hush-root.dock-leaving .webdock-gear { pointer-events: none !important; }
+.hush-root.dock-autohide.dock-visible.dock-leaving .dock-wrap { opacity: 0 !important; }
 .hush-root.is-hidden .dock-wrap, .hush-root.is-hidden .hush-player { display: none !important; }
 .hush-root.is-fullscreen .dock-wrap { display: none !important; }
 .webdock-gear {
@@ -94,6 +98,7 @@ const OWN_CSS = `
 async function loadStyles() {
   let text = '';
   try {
+    if (!alive()) return;
     const response = await fetch(chromeApi.runtime.getURL('styles.css'));
     text = scopeCss(await response.text());
   } catch {}
@@ -338,22 +343,26 @@ function syncVisibility() {
 // On websites the dock hides 25 % faster than on the Hush start screen
 // (320 ms there), because it covers the page.
 export const WEB_HIDE_DELAY = 240;
-const REVEAL_EDGE = 64;
-const KEEP_MARGIN = 48;
 
-// Accidental reveals: when the dock pops up and the pointer leaves again
-// quickly without touching it – or the user clicks the page right below it –
-// they were aiming at the page. Each such slip makes the reveal stricter
-// (smaller edge, longer dwell), so the element underneath stays clickable.
-// Using the dock on purpose, or a quiet while, relaxes it again.
+// The dock sits on top of the page, so pointing at something near the bottom
+// of a website must never bring it up. Like the macOS Dock it only appears
+// when the pointer reaches the very bottom edge (or leaves the window
+// through it) – an element 20 px above the edge stays freely clickable.
+//
+// Slips make it stricter: if the dock came up and the pointer left again
+// without touching an icon, or the page was clicked right after it hid, the
+// user was aiming at the page. Then the edge gets thinner and the pointer has
+// to rest there for a moment. Using the dock on purpose, or a quiet while,
+// relaxes it again.
 export const REVEAL_LEVELS = Object.freeze([
-  { edge: REVEAL_EDGE, dwell: 0 },
-  { edge: 22, dwell: 380 },
-  { edge: 8, dwell: 850 }
+  { edge: 6, dwell: 0, exit: true },
+  { edge: 4, dwell: 300, exit: false },
+  { edge: 3, dwell: 700, exit: false }
 ]);
-const QUICK_LEAVE_MS = 650;
-const PAGE_CLICK_WINDOW_MS = 1200;
-const RELAX_MS = 25000;
+const KEEP_MARGIN = 14;
+const QUICK_LEAVE_MS = 900;
+const PAGE_CLICK_WINDOW_MS = 1500;
+const RELAX_MS = 30000;
 
 export function createRevealGuard(now = () => performance.now()) {
   let level = 0;
@@ -379,16 +388,19 @@ export function createRevealGuard(now = () => performance.now()) {
     get level() { relax(); return level; },
     rule() { relax(); return REVEAL_LEVELS[level]; },
     shown() { shownAt = now(); touched = false; slipCounted = false; },
+    /** The pointer was on an icon (not just over the glass). */
     touched() { touched = true; },
     used() { level = 0; touched = true; },
-    hidden() {
+    hidden({ quiet = false } = {}) {
       hiddenAt = now();
-      if (!touched && hiddenAt - shownAt < QUICK_LEAVE_MS) slip();
+      if (!quiet && !touched && hiddenAt - shownAt < QUICK_LEAVE_MS) slip();
     },
-    pageClick(dockShown) {
-      // A click on the page while the dock is up, or right after it went
-      // away, means the dock was in the way.
-      if ((dockShown && !touched) || now() - hiddenAt < PAGE_CLICK_WINDOW_MS) slip();
+    /** A click on the page; `nearDock` = in the lower part of the window. */
+    pageClick(nearDock) {
+      if (nearDock && now() - hiddenAt < PAGE_CLICK_WINDOW_MS) {
+        slipCounted = false;
+        slip();
+      }
     },
     reset() { level = 0; lastSlip = 0; }
   };
@@ -398,51 +410,67 @@ const guard = createRevealGuard();
 let dockVisible = false;
 let hideTimer = 0;
 let dwellTimer = 0;
-let lastPointer = { x: 0, y: 0 };
+let exitTimer = 0;
+let lastPointer = { x: 0, y: 0, dy: 0 };
 
 function autoHideOn() {
   return prefs.autoHide !== false;
 }
 
-function setDockVisible(visible) {
+function alive() {
+  try { return !!chromeApi?.runtime?.id; } catch { return false; }
+}
+
+function holdOpen() {
+  return !!(panel?.isOpen() || refs.menu?.classList.contains('is-open'));
+}
+
+function setDockVisible(visible, { quiet = false } = {}) {
   if (!refs.root) return;
   clearTimeout(hideTimer);
+  clearTimeout(exitTimer);
   if (visible) {
     clearTimeout(dwellTimer);
     dwellTimer = 0;
     if (!dockVisible) guard.shown();
     dockVisible = true;
     refs.root.classList.add('dock-visible');
+    refs.root.classList.remove('dock-leaving');
     return;
   }
   if (!dockVisible) return;
+  // While it fades out, clicks already go to the page underneath.
+  refs.root.classList.add('dock-leaving');
+  hideTip();
   hideTimer = setTimeout(() => {
     dockVisible = false;
-    refs.root?.classList.remove('dock-visible');
-    hideTip();
+    refs.root?.classList.remove('dock-visible', 'dock-leaving');
     resetMagnify();
-    guard.hidden();
+    guard.hidden({ quiet });
   }, WEB_HIDE_DELAY);
 }
 
-function nearEdge(y, edge) {
+function atEdge(y, edge) {
   return y >= window.innerHeight - edge;
+}
+
+function overDock(x, y, margin) {
+  const rect = refs.wrap?.getBoundingClientRect();
+  if (!rect || !rect.width) return false;
+  return x >= rect.left - margin && x <= rect.right + margin && y >= rect.top - margin && y <= rect.bottom + margin;
 }
 
 function onPointerMove(event) {
   if (!refs.root || !autoHideOn()) return;
-  lastPointer = { x: event.clientX, y: event.clientY };
-  if (panel?.isOpen() || refs.menu?.classList.contains('is-open')) { setDockVisible(true); return; }
+  if (!alive()) { shutDown(); return; }
+  lastPointer = { x: event.clientX, y: event.clientY, dy: event.clientY - lastPointer.y };
+  if (holdOpen()) { setDockVisible(true); return; }
   if (dockVisible) {
-    const rect = refs.wrap.getBoundingClientRect();
-    const over = event.clientX >= rect.left - KEEP_MARGIN && event.clientX <= rect.right + KEEP_MARGIN
-      && event.clientY >= rect.top - KEEP_MARGIN;
-    if (over && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top) guard.touched();
-    setDockVisible(over || nearEdge(event.clientY, REVEAL_EDGE));
+    setDockVisible(overDock(event.clientX, event.clientY, KEEP_MARGIN) || atEdge(event.clientY, REVEAL_LEVELS[0].edge));
     return;
   }
   const rule = guard.rule();
-  if (!nearEdge(event.clientY, rule.edge)) {
+  if (!atEdge(event.clientY, rule.edge)) {
     clearTimeout(dwellTimer);
     dwellTimer = 0;
     return;
@@ -452,19 +480,40 @@ function onPointerMove(event) {
   if (!dwellTimer) {
     dwellTimer = setTimeout(() => {
       dwellTimer = 0;
-      if (nearEdge(lastPointer.y, guard.rule().edge)) setDockVisible(true);
+      if (atEdge(lastPointer.y, guard.rule().edge)) setDockVisible(true);
     }, rule.dwell);
   }
 }
 
-function onPageLeave() {
+// The pointer left the window. Through the bottom edge (e.g. a browser
+// window that ends above the screen edge) it counts as reaching the edge.
+function onPageLeave(event) {
   clearTimeout(dwellTimer);
   dwellTimer = 0;
-  if (autoHideOn() && dockVisible && !panel?.isOpen() && !refs.menu?.classList.contains('is-open')) {
-    // Leaving the window across the edge is not a slip.
-    guard.touched();
-    setDockVisible(false);
-  }
+  if (!refs.root || !autoHideOn() || holdOpen()) return;
+  const throughBottom = event && event.clientY >= window.innerHeight - 24 && lastPointer.dy >= 0;
+  if (throughBottom && !dockVisible && guard.rule().exit) setDockVisible(true);
+  if (!dockVisible) return;
+  // Come back within a moment to use it; otherwise it goes away again.
+  // Leaving the window is never counted as a slip.
+  clearTimeout(exitTimer);
+  exitTimer = setTimeout(() => {
+    if (!overDock(lastPointer.x, lastPointer.y, KEEP_MARGIN)) setDockVisible(false, { quiet: true });
+  }, throughBottom ? 1100 : 0);
+}
+
+function onPageClick(event) {
+  if (!autoHideOn() || !refs.root) return;
+  guard.pageClick(event.clientY >= window.innerHeight - 160);
+}
+
+let shutDownDone = false;
+function shutDown() {
+  if (shutDownDone) return;
+  shutDownDone = true;
+  // The extension was reloaded: this copy can't talk to it any more.
+  window.removeEventListener('pointermove', onPointerMove);
+  unmount();
 }
 
 // --- Interaction -----------------------------------------------------------
@@ -625,7 +674,9 @@ function bindDock() {
   });
   refs.dock.addEventListener('pointermove', (event) => magnify(event.clientX));
   refs.dock.addEventListener('pointerleave', resetMagnify);
-  refs.wrap.addEventListener('pointerdown', () => guard.touched());
+  refs.dock.addEventListener('pointerover', (event) => {
+    if (event.target.closest('.dock-item')) guard.touched();
+  });
   refs.gear.addEventListener('click', (event) => {
     guard.used();
     event.stopPropagation();
@@ -714,16 +765,19 @@ async function start() {
   watchPlayer();
   syncVisibility();
   refreshOpenHosts();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOpenHosts(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (!alive()) { shutDown(); return; }
+    refreshOpenHosts();
+  });
   document.addEventListener('fullscreenchange', () => refs.root?.classList.toggle('is-fullscreen', !!document.fullscreenElement));
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   window.addEventListener('resize', () => panel?.reposition());
-  document.documentElement.addEventListener('pointerleave', onPageLeave);
-  window.addEventListener('blur', onPageLeave);
+  document.addEventListener('mouseout', (event) => { if (!event.relatedTarget) onPageLeave(event); });
+  window.addEventListener('blur', () => onPageLeave(null));
   document.addEventListener('pointerdown', (event) => {
     if (host && event.composedPath().includes(host)) return;
-    // Only clicks in the lower part of the page can be "the dock was in the way".
-    if (autoHideOn() && refs.root && event.clientY >= window.innerHeight - 160) guard.pageClick(dockVisible);
+    onPageClick(event);
     if (refs.menu?.classList.contains('is-open')) closeMenu();
   }, true);
 }

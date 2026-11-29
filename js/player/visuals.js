@@ -1,26 +1,24 @@
 // Visuals that move with the music.
 //
-// The embedded players are cross-origin, so their audio can't be analysed.
-// What Hush does know exactly is the song's position and – looked up from
-// Deezer or tapped in – its tempo. From those the conductor builds a drum
-// pattern that sits on the real beat grid:
+// The embedded players are cross-origin, and Chrome gives no extension access
+// to their sound. What Hush knows exactly is the song's position, and – when
+// the recording is in AcousticBrainz (see beats.js) – the time of every
+// single beat of that recording. Otherwise the tempo comes from Deezer or
+// from tapping. From that the conductor builds a drum pattern:
 //
-//   kick   on every beat, strongest on 1 and 3       → big, low movement
-//   snare  on 2 and 4                                 → mid movement
-//   hat    on the off-beats (8ths)                    → small, fast shimmer
+//   kick   on every beat                          → big, low movement
+//   snare  on every second beat                   → mid movement
+//   hat    on the off-beats (16ths in busy songs) → small, fast shimmer
+//
+// With the real beat list the picture also goes quiet where the song has no
+// beat (intros, breaks, outros) and follows tempo changes.
 //
 // Every movement starts on a beat with an instant attack and a short decay,
-// so the picture snaps to the music instead of wandering. When the tempo isn't
-// known yet, the scenes only breathe slowly – better calm than off-beat.
-//
-// The playback clock is smoothed: position reports from the player arrive in
-// bursts, so the clock runs on its own and is nudged towards each report
-// instead of jumping (jumps would shift the beat).
+// so the picture snaps to the music. When nothing is known, the scenes only
+// breathe slowly – better calm than off-beat.
 //
 // Colours come from the cover (see palette.js) and blend over when the song
 // changes.
-
-import { defaultBpm } from './tempo.js';
 
 export const VISUAL_MODES = Object.freeze(['horizon', 'strings', 'spectrum', 'ring', 'edge', 'off']);
 
@@ -50,39 +48,103 @@ function mixHue(a, b, k) {
   return (a + d * k + 360) % 360;
 }
 
+// Index of the last beat at or before `t` (-1 if none).
+export function beatIndexAt(beats, t) {
+  let lo = 0;
+  let hi = beats.length - 1;
+  if (!beats.length || t < beats[0]) return -1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (beats[mid] <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+function sameTempo(a, b) {
+  if (!a || !b) return false;
+  return [1, 2, 0.5].some((k) => Math.abs(a / (b * k) - 1) < 0.04);
+}
+
+/**
+ * Where we are in the music: the current beat interval [t0, t1], or null.
+ * Sources, best first: tapped tempo that disagrees with the beat list, the
+ * real beat list (shifted by a single alignment tap), the bpm.
+ */
+export function beatWindow(view, position) {
+  const tempo = view?.tempo || null;
+  const grid = view?.grid || null;
+  const tapped = tempo?.source === 'tap' && tempo.bpm > 0;
+  if (grid?.beats?.length && !(tapped && !sameTempo(tempo.bpm, grid.bpm))) {
+    const beats = grid.beats;
+    let shift = 0;
+    if (tapped && Number.isFinite(tempo.at)) {
+      const i = beatIndexAt(beats, tempo.at);
+      const before = beats[Math.max(0, i)];
+      const after = beats[Math.min(beats.length - 1, i + 1)];
+      const nearest = Math.abs(tempo.at - before) <= Math.abs(after - tempo.at) ? before : after;
+      shift = tempo.at - nearest;
+    }
+    const t = position - shift;
+    const i = beatIndexAt(beats, t);
+    if (i < 0 || i >= beats.length - 1) return { known: true, silent: true, grid: true };
+    const t0 = beats[i] + shift;
+    const t1 = beats[i + 1] + shift;
+    // A gap much longer than its neighbours is a break, not a slow beat.
+    const prev = i > 0 ? beats[i] - beats[i - 1] : beats[i + 1] - beats[i];
+    if (t1 - t0 > prev * 2.2) return { known: true, silent: true, grid: true };
+    return { known: true, silent: false, grid: true, index: i, t0, t1 };
+  }
+  const bpm = Number(tempo?.bpm) || 0;
+  if (!bpm) return { known: false, silent: false, grid: false };
+  const beatMs = 60000 / clamp(bpm, 40, 220);
+  const at = Number(tempo.at) || 0;
+  const index = Math.floor((position - at) / beatMs);
+  const t0 = at + index * beatMs;
+  return { known: true, silent: false, grid: false, index, t0, t1: t0 + beatMs, guess: tempo.source !== 'tap' };
+}
+
 export function createConductor() {
   let level = 0;
+  let presence = 0;
   let lastBeat = null;
   return {
     step(view, position, dt, reduce) {
       const playing = !!view?.playing && view.status !== 'buffering';
-      const known = !!view?.tempo?.bpm;
-      const bpm = clamp(Number(view?.tempo?.bpm) || defaultBpm(view?.key || ''), 40, 200);
-      const beatMs = 60000 / bpm;
-      const rel = position - (Number(view?.tempo?.at) || 0);
-      const beatPos = rel / beatMs;
-      const beatIndex = Math.floor(beatPos);
-      const frac = beatPos - beatIndex;
-      const inBar = ((beatIndex % 4) + 4) % 4;
+      const win = beatWindow(view, position);
+      const known = win.known;
+      const beating = known && !win.silent;
       // Fast attack when music starts, gentle release when it stops.
-      const target = playing ? 1 : 0;
-      const speed = playing ? 1 / 220 : 1 / 650;
-      level = lerp(level, target, 1 - Math.exp(-dt * speed));
-      const phrase = 0.88 + 0.12 * Math.sin(((beatPos / 64) * TAU) - Math.PI / 2);
-      const gain = (reduce ? 0.3 : 1) * level * (known ? 1 : 0);
-      const decay = (ms) => Math.exp(-(frac * beatMs) / ms);
-      const tau = clamp(beatMs * 0.2, 60, 150);
-      const kickAccent = inBar === 0 ? 1 : inBar === 2 ? 0.86 : 0.66;
-      const kick = decay(tau) * kickAccent * gain * phrase;
-      const snare = (inBar === 1 || inBar === 3 ? decay(tau * 0.9) : 0) * gain * phrase;
-      const hatFrac = (frac + 0.5) % 1;
-      const hat = Math.exp(-(hatFrac * beatMs) / clamp(beatMs * 0.08, 25, 60)) * 0.8 * gain;
-      const onBeat = playing && known && lastBeat !== null && beatIndex > lastBeat && beatIndex - lastBeat < 3;
-      lastBeat = playing && known ? beatIndex : null;
-      return { known, bpm, beatMs, beatPos, beatIndex, frac, inBar, kick, snare, hat, level, onBeat, accent: kickAccent };
+      level = lerp(level, playing ? 1 : 0, 1 - Math.exp(-dt / (playing ? 180 : 600)));
+      // Beat presence fades in and out with intros and breaks.
+      presence = lerp(presence, playing && beating ? 1 : 0, 1 - Math.exp(-dt / (beating ? 120 : 700)));
+      const beatMs = beating ? Math.max(180, win.t1 - win.t0) : 500;
+      const frac = beating ? clamp((position - win.t0) / beatMs, 0, 0.9999) : 0;
+      const beatIndex = beating ? win.index : 0;
+      const inBar = ((beatIndex % 4) + 4) % 4;
+      const intensity = clamp(Number(view?.grid?.intensity) || 0.9, 0.5, 1.25);
+      const gain = (reduce ? 0.35 : 1) * level * presence * intensity * (win.guess ? 0.85 : 1);
+      const since = frac * beatMs;
+      // Instant attack, decay in ~a fifth of a beat: the picture snaps.
+      const tau = clamp(beatMs * 0.18, 55, 130);
+      const accent = inBar % 2 === 0 ? 1 : 0.82;
+      const kick = Math.exp(-since / tau) * accent * gain;
+      const snare = (inBar % 2 === 1 ? Math.exp(-since / (tau * 0.85)) : 0) * gain;
+      const busy = !!view?.grid?.busy;
+      const hatStep = busy ? 0.25 : 0.5;
+      const hatFrac = (frac % hatStep) / hatStep;
+      const hatOn = frac >= hatStep - 1e-6;
+      const hat = hatOn ? Math.exp(-(hatFrac * beatMs * hatStep) / clamp(beatMs * 0.07, 22, 50)) * 0.8 * gain : 0;
+      const onBeat = playing && beating && beatIndex !== lastBeat && since < 120;
+      if (!playing) lastBeat = null;
+      else if (beating) lastBeat = beatIndex;
+      return {
+        known, beating, bpm: 60000 / beatMs, beatMs, beatPos: beatIndex + frac, beatIndex, frac, inBar,
+        kick, snare, hat, level, presence, onBeat, accent, guess: !!win.guess
+      };
     },
     level: () => level,
-    reset() { level = 0; lastBeat = null; }
+    reset() { level = 0; presence = 0; lastBeat = null; }
   };
 }
 
@@ -186,8 +248,10 @@ export function createMusicVisuals(options) {
     }
     clock += dt;
     const error = target - clock;
-    if (Math.abs(error) > 450) clock = target;
-    else clock += error * Math.min(1, dt / 700);
+    // Snap on real jumps, otherwise pull in quickly: a lagging clock is
+    // exactly what makes visuals feel late.
+    if (Math.abs(error) > 200) clock = target;
+    else clock += error * Math.min(1, dt / 220);
     return clock;
   }
 
@@ -196,7 +260,7 @@ export function createMusicVisuals(options) {
   // A phase that moves in a quick eased step on each beat and then rests, so
   // the shapes visibly move *on* the beat.
   function beatPhase(sig) {
-    if (!sig.known) return clockPhase();
+    if (!sig.beating) return clockPhase();
     return sig.beatIndex + easeOut(sig.frac / 0.3);
   }
   function clockPhase() { return clock / 1700; }
@@ -240,17 +304,19 @@ export function createMusicVisuals(options) {
     const origin = options.origin?.();
     const cx = origin?.x ?? width / 2;
     if (sig.onBeat) {
-      ripples.push({ born: now, strength: sig.accent, x: cx });
+      ripples.push({ born: now, strength: sig.accent * clamp(sig.presence, 0, 1), x: cx });
       if (ripples.length > 8) ripples.shift();
     }
     const life = 900;
     ripples = ripples.filter((r) => now - r.born < life);
     const P = beatPhase(sig);
-    const calm = sig.known ? 0 : breathe();
-    const a0 = 3 + sig.level * 7 + calm * 6;
-    const kickAmp = sig.kick * 44;
-    const snareAmp = sig.snare * 24;
-    const hatAmp = sig.hat * 5;
+    const calm = sig.beating ? 0 : breathe();
+    // Little movement of its own: between beats the line rests, so every
+    // beat stands out clearly.
+    const a0 = 2 + sig.level * (sig.beating ? 2.5 : 6) + calm * 6;
+    const kickAmp = sig.kick * 64;
+    const snareAmp = sig.snare * 30;
+    const hatAmp = sig.hat * 6;
     const speed = width * 1.25; // ripple travel, px per second
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -272,12 +338,12 @@ export function createMusicVisuals(options) {
           const age = now - r.born;
           const front = (age / 1000) * speed;
           const d = Math.abs(x - r.x) - front;
-          y -= r.strength * 30 * Math.exp(-(d * d) / 5200) * Math.exp(-age / 420) * (k === 0 ? 1 : 0.55);
+          y -= r.strength * 42 * Math.exp(-(d * d) / 5200) * Math.exp(-age / 380) * (k === 0 ? 1 : 0.55);
         }
         points.push([x, baseY + y * env * scale]);
       }
-      const alpha = (0.38 + sig.level * 0.25 + sig.kick * 0.5 + calm * 0.08) * (1 - k * 0.24);
-      drawGlowLine(points, k, alpha, 1.3 + (k === 0 ? sig.kick * 1.8 : 0));
+      const alpha = (0.3 + sig.level * 0.2 + sig.kick * 0.75 + sig.snare * 0.25 + calm * 0.08) * (1 - k * 0.24);
+      drawGlowLine(points, k, alpha, 1.2 + (k === 0 ? sig.kick * 2.4 : 0));
     }
     const glow = ctx.createLinearGradient(0, baseY - 20, 0, height);
     glow.addColorStop(0, color(0, 0));
@@ -300,11 +366,11 @@ export function createMusicVisuals(options) {
       if (!strong) plucks.push({ s: 2, born: now, amp: 22, n: 3, f: 8.2 });
     }
     // Hats: a tiny flick on the top string on every off-beat.
-    if (sig.known && sig.frac > 0.5 && sig.frac < 0.5 + 0.06 && !plucks.some((p) => p.hat && now - p.born < 120)) {
+    if (sig.beating && sig.frac > 0.5 && sig.frac < 0.5 + 0.06 && !plucks.some((p) => p.hat && now - p.born < 120)) {
       plucks.push({ s: 0, born: now, amp: 6, n: 4, f: 11, hat: true });
     }
     plucks = plucks.filter((p) => now - p.born < 1500).slice(-24);
-    const calm = sig.known ? 0 : breathe();
+    const calm = sig.beating ? 0 : breathe();
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
@@ -335,8 +401,8 @@ export function createMusicVisuals(options) {
     const half = clamp(Math.round(width / 44), 16, 36);
     if (bars.length !== half) { bars = new Array(half).fill(0); peaks = new Array(half).fill(0); }
     const maxH = height * 0.24;
-    const calm = sig.known ? 0 : breathe();
-    const P = sig.known ? sig.beatPos : clock / 900;
+    const calm = sig.beating ? 0 : breathe();
+    const P = sig.beating ? sig.beatPos : clock / 900;
     for (let b = 0; b < half; b += 1) {
       const f = b / (half - 1);
       const shape = 0.16 + 0.2 * (1 - f) + 0.05 * Math.sin(b * 1.7);
@@ -388,9 +454,9 @@ export function createMusicVisuals(options) {
       if (echoes.length > 6) echoes.shift();
     }
     echoes = echoes.filter((e) => now - e.born < 1100);
-    const calm = sig.known ? 0 : breathe();
+    const calm = sig.beating ? 0 : breathe();
     const R = base * (1 + sig.kick * 0.07 + calm * 0.02);
-    const rot = sig.known ? (sig.beatIndex + easeOut(sig.frac / 0.3)) * (TAU / 32) : clock / 9000;
+    const rot = sig.beating ? (sig.beatIndex + easeOut(sig.frac / 0.3)) * (TAU / 32) : clock / 9000;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineJoin = 'round';
@@ -437,7 +503,7 @@ export function createMusicVisuals(options) {
   // Edge light: the screen edges glow – kick at the bottom, snare at the
   // sides, hats along the top.
   function drawEdge(sig) {
-    const calm = sig.known ? 0 : breathe();
+    const calm = sig.beating ? 0 : breathe();
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const bottomH = 70 + sig.kick * 150 + calm * 30;

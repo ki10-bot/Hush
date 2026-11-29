@@ -271,7 +271,9 @@ export function createPlayerPanel(options) {
 
   function currentBpm() {
     if (pendingTempo && pendingTempo.key === (view.trackKey || view.key)) return pendingTempo.bpm;
-    return view.tempo?.bpm || 0;
+    // The real beat list wins over looked-up tempos; only tapping overrides it.
+    if (view.grid?.bpm && view.tempo?.source !== 'tap') return view.grid.bpm;
+    return view.tempo?.bpm || view.grid?.bpm || 0;
   }
 
   function renderTempo() {
@@ -285,11 +287,16 @@ export function createPlayerPanel(options) {
     else label = t('Takt tippen');
     refs.tempo.innerHTML = `${PLAYER_ICONS.tap}<span></span>`;
     refs.tempo.querySelector('span').textContent = label;
-    refs.tempo.classList.toggle('is-auto', !!bpm && view.tempo?.source === 'auto' && !pendingTempo);
+    const onGrid = !!view.grid && !(view.tempo?.source === 'tap' && pendingTempo == null && view.tempo.bpm && view.grid.bpm
+      && ![1, 2, 0.5].some((k) => Math.abs(view.tempo.bpm / (view.grid.bpm * k) - 1) < 0.04));
+    refs.tempo.classList.toggle('is-grid', onGrid);
+    refs.tempo.classList.toggle('is-auto', !onGrid && !!bpm && view.tempo?.source === 'auto' && !pendingTempo);
     refs.tempo.classList.toggle('is-missing', !bpm);
-    refs.tempo.title = t(bpm
-      ? 'Tippe einmal auf den Schlag, um den Takt anzugleichen – oder mehrmals für ein neues Tempo'
-      : 'Im Takt tippen, damit die Effekte zur Musik passen');
+    refs.tempo.title = onGrid
+      ? t('Echte Schläge dieser Aufnahme – tippe einmal auf den Schlag, falls das Video versetzt beginnt')
+      : t(bpm
+        ? 'Tippe einmal auf den Schlag, um den Takt anzugleichen – oder mehrmals für ein neues Tempo'
+        : 'Im Takt tippen, damit die Effekte zur Musik passen');
     refs.tempo.setAttribute('aria-label', refs.tempo.title);
   }
 

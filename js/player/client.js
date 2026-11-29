@@ -5,6 +5,7 @@
 import { createPlayerHost } from './engine.js';
 import { parsePlayerLink, trackKeyFor } from './links.js';
 import { paletteFromImage } from './palette.js';
+import { BEATS_KEY, unpackBeats } from './beats.js';
 
 export const PLAYER_CONFIG_KEY = 'hush-player:v1';
 export const PLAYER_LIVE_KEY = 'hush-player:live';
@@ -16,15 +17,17 @@ const DEFAULT_CONFIG = Object.freeze({ url: '', loop: false, volume: 70, positio
 function extensionClient() {
   let config = { ...DEFAULT_CONFIG };
   let live = null;
+  let beats = {};
   const listeners = new Set();
   const notify = () => listeners.forEach((fn) => fn(snapshot()));
-  const snapshot = () => ({ config, live });
+  const snapshot = () => ({ config, live, beats });
 
   const ready = Promise.all([
-    chromeApi.storage.local.get(PLAYER_CONFIG_KEY),
+    chromeApi.storage.local.get([PLAYER_CONFIG_KEY, BEATS_KEY]),
     chromeApi.storage.session.get(PLAYER_LIVE_KEY)
   ]).then(([local, session]) => {
     config = { ...DEFAULT_CONFIG, ...(local[PLAYER_CONFIG_KEY] || {}) };
+    beats = local[BEATS_KEY] || {};
     live = session[PLAYER_LIVE_KEY] || null;
     notify();
   }).catch(() => {});
@@ -32,6 +35,10 @@ function extensionClient() {
   chromeApi.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes[PLAYER_CONFIG_KEY]) {
       config = { ...DEFAULT_CONFIG, ...(changes[PLAYER_CONFIG_KEY].newValue || {}) };
+      notify();
+    }
+    if (area === 'local' && changes[BEATS_KEY]) {
+      beats = changes[BEATS_KEY].newValue || {};
       notify();
     }
     if (area === 'session' && changes[PLAYER_LIVE_KEY]) {
@@ -165,8 +172,28 @@ export function createPlayerClient() {
 }
 
 // Combines stored config and live state into what the UI shows.
+// Decoded beat grids, so views don't unpack the same list again and again.
+const gridCache = new Map();
+function gridFor(entry, key) {
+  if (!entry?.beats) return null;
+  const cached = gridCache.get(key);
+  if (cached && cached.packed === entry.beats) return cached.grid;
+  const list = unpackBeats(entry.beats);
+  if (list.length < 16) return null;
+  const grid = Object.freeze({
+    beats: list,
+    bpm: Number(entry.bpm) || 0,
+    intensity: Number(entry.intensity) || 0.85,
+    busy: !!entry.busy,
+    length: Number(entry.length) || 0
+  });
+  gridCache.set(key, { packed: entry.beats, grid });
+  if (gridCache.size > 6) gridCache.delete(gridCache.keys().next().value);
+  return grid;
+}
+
 export function playerView(snapshot) {
-  const { config = DEFAULT_CONFIG, live = null } = snapshot || {};
+  const { config = DEFAULT_CONFIG, live = null, beats = {} } = snapshot || {};
   const url = live?.url || config.url || '';
   const parsed = url ? parsePlayerLink(url) : null;
   const link = parsed?.ok ? parsed.link : null;
@@ -206,6 +233,7 @@ export function playerView(snapshot) {
     volume: Number.isFinite(Number(config.volume)) ? Number(config.volume) : 70,
     loop: !!config.loop,
     tempo: link ? tempoEntry : null,
+    grid: link && config.autoTempo !== false ? gridFor(beats?.[trackKey], trackKey) : null,
     autoTempo: config.autoTempo !== false
   };
 }
