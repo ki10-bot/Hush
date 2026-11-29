@@ -205,44 +205,125 @@ function ringsToPath(rings, r, dx, dy) {
 // ---------------------------------------------------------------------------
 // Glyphs
 // ---------------------------------------------------------------------------
+//
+// Like in a real typeface, round parts are not an offset of one centre line:
+// the outer contour and the counter (inner contour) are separate arches. The
+// counters of SF's tall numerals are much deeper than the outside – the
+// inner arch is ~1.65× as tall as it is wide, the outer one ~0.9× – which is
+// what gives the digits their soft, elongated curves (measured from iPhone
+// photos of the lock-screen clock).
+
+const ARCH_OUTER = 0.9;         // outer arch height : half width
+const ARCH_INNER = 1.65;        // counter arch height : half width
+const EXP_OUTER = 2.12;         // outer arch: a touch fuller than an ellipse
+const EXP_INNER = 2;            // counter arch: elliptical
+const ARCH_STEPS = 48;          // samples per arch (even)
+
+const se = (v, n) => Math.sign(v) * Math.abs(v) ** (2 / n);
+
+/**
+ * One arch: the region between an outer and an inner (counter) arch plus
+ * their straight legs down to a common depth.
+ * dir 1 = arch at the top (opens downwards), -1 = at the bottom.
+ * half: 'both' | 'left' | 'right'. `f` (0–1) flattens both arches when the
+ * digit is too short for their natural height.
+ */
+function arch({ x0, x1, y, dir = 1, S, Sh, f = 1, half = 'both' }) {
+  const cx = (x0 + x1) / 2;
+  const rxo = (x1 - x0) / 2;
+  const rxi = Math.max(0.5, rxo - S);
+  const ao = Math.max(0.5, ARCH_OUTER * rxo * f);
+  const ai = Math.max(0.5, ARCH_INNER * rxi * f);
+  const depth = Math.max(ao, Sh + ai);
+  const Y = (v) => y + dir * v;
+  const outer = [];
+  const inner = [];
+  for (let i = 0; i <= ARCH_STEPS; i += 1) {
+    const t = Math.PI * (1 - i / ARCH_STEPS);   // left → over the top → right
+    const c = Math.cos(t);
+    const sn = Math.sin(t);
+    outer.push([cx + rxo * se(c, EXP_OUTER), Y(ao - ao * se(sn, EXP_OUTER)), false]);
+    inner.push([cx + rxi * se(c, EXP_INNER), Y(Sh + ai - ai * se(sn, EXP_INNER)), false]);
+  }
+  const mid = ARCH_STEPS / 2;
+  let ring;
+  if (half === 'right') {
+    ring = [...outer.slice(mid), [x1, Y(depth), false], [x1 - S, Y(depth), false], ...inner.slice(mid).reverse()];
+  } else if (half === 'left') {
+    ring = [[x0, Y(depth), false], ...outer.slice(0, mid + 1), ...inner.slice(0, mid + 1).reverse(), [x0 + S, Y(depth), false]];
+  } else {
+    ring = [[x0, Y(depth), false], ...outer, [x1, Y(depth), false], [x1 - S, Y(depth), false], ...inner.reverse(), [x0 + S, Y(depth), false]];
+  }
+  return { ring, depth, ai, ao };
+}
+
+/** How much an arch must be flattened to fit into `avail` px. */
+function archFit(avail, width, S, Sh) {
+  const rxo = width / 2;
+  const rxi = Math.max(0.5, rxo - S);
+  return Math.max(0.12, Math.min(1, (avail - Sh) / (ARCH_INNER * rxi), avail / (ARCH_OUTER * rxo)));
+}
+
+/** Keeps the part of a ring with y ≤ yMax (Sutherland–Hodgman). */
+function clipBelow(ring, yMax) {
+  const out = [];
+  for (let i = 0; i < ring.length; i += 1) {
+    const p = ring[i];
+    const q = ring[(i + 1) % ring.length];
+    const inP = p[1] <= yMax;
+    const inQ = q[1] <= yMax;
+    if (inP) out.push(p);
+    if (inP !== inQ) {
+      const t = (yMax - p[1]) / (q[1] - p[1]);
+      out.push([p[0] + (q[0] - p[0]) * t, yMax, true]);
+    }
+  }
+  return out;
+}
 
 /**
  * Builds one character. Coordinates: glyph box [0, w] × [0, H], y down.
  * @returns {{w:number, pieces:Array<Array>}|null} pieces = arrays of rings
  */
 function glyph(ch, W, H, S) {
-  const Sh = S * 0.86;           // horizontal stroke thickness
+  const Sh = S * 0.84;           // horizontal stroke thickness
   const hs = S / 2;
   const hh = Sh / 2;
-  const xl = hs;
-  const xr = W - hs;
-  const rx = (W - S) / 2;
-  const cx = W / 2;
-  const yT = hh;
-  const yB = H - hh;
-  const cap = (avail, radius = rx) => Math.max(0.5, Math.min(radius * 0.95, avail));
   const pieces = [];
-  const stroke = (centre, opts) => pieces.push(strokeOutline(centre.pts, S, Sh, opts));
-  const poly = (points, map = (x, y) => [x, y]) => pieces.push([points.map(([x, y, round]) => [...map(x, y), round !== false])]);
-  const rect = (x0, y0, x1, y1, round = true) => poly([[x0, y0, round], [x1, y0, round], [x1, y1, round], [x0, y1, round]]);
+  let map = (x, y) => [x, y];
+  const ring = (points) => pieces.push([points.map(([x, y, round]) => [...map(x, y), round === true])]);
+  /** Rectangle; `round` = [tl, tr, br, bl] corner rounding. */
+  const rect = (x0, y0, x1, y1, round = [true, true, true, true]) => {
+    if (y1 - y0 < 0.01 || x1 - x0 < 0.01) return;
+    ring([[x0, y0, round[0]], [x1, y0, round[1]], [x1, y1, round[2]], [x0, y1, round[3]]]);
+  };
+  const plain = [false, false, false, false];
+  const roundBottom = [false, false, true, true];
+  const roundTop = [true, true, false, false];
+  const A = (o) => arch({ S, Sh, ...o });
+  const fit = (avail, width = W) => archFit(avail, width, S, Sh);
 
   switch (ch) {
     case ':': {
       const r = S * 0.56;
       for (const cy of [H * 0.29, H * 0.71]) {
-        const ring = [];
-        for (let i = 0; i < 48; i += 1) {
-          const t = i / 48 * Math.PI * 2;
-          ring.push([r + Math.cos(t) * r, cy + Math.sin(t) * r, false]);
+        const pts = [];
+        for (let i = 0; i < 64; i += 1) {
+          const t = i / 64 * Math.PI * 2;
+          pts.push([r + Math.cos(t) * r, cy + Math.sin(t) * r, false]);
         }
-        pieces.push([ring]);
+        ring(pts);
       }
       return { w: r * 2, pieces };
     }
     case '0': {
-      const a = cap((yB - yT) / 2);
-      const c = new Centre().move(xl, yT + a).arc(cx, yT + a, rx, a, 180, 360).line(xr, yB - a).arc(cx, yB - a, rx, a, 0, 180).line(xl, yT + a);
-      pieces.push(strokeOutline(c.pts, S, Sh, { closed: true }));
+      const f = fit(H / 2);
+      const top = A({ x0: 0, x1: W, y: 0, f });
+      const bot = A({ x0: 0, x1: W, y: H, dir: -1, f });
+      ring(top.ring);
+      ring(bot.ring);
+      rect(0, top.depth, S, H - bot.depth, plain);
+      rect(W - S, top.depth, W, H - bot.depth, plain);
       return { w: W, pieces };
     }
     case '1': {
@@ -251,38 +332,42 @@ function glyph(ch, W, H, S) {
       // Flag: a parallelogram running down-left from the stem's top corner.
       const fy = W * 0.2 + H * 0.02;
       const tv = Sh * 1.12;
-      poly([[w - S * 0.4, 0, false], [w - S, 0, false], [0, fy, true], [0, fy + tv, true], [w - S, tv, false], [w - S * 0.4, tv, false]]);
+      ring([[w - S * 0.4, 0, false], [w - S, 0, false], [0, fy, true], [0, fy + tv, true], [w - S, tv, false], [w - S * 0.4, tv, false]]);
       return { w, pieces };
     }
     case '2': {
-      const a = cap(H * 0.2);
-      const term = Math.max(yT + a, Math.min(H * 0.25, yT + a + S));
-      const ym = yT + a + Math.max(0, (H - yT - a) * 0.08);
-      const xe = xl + S * 0.15;
+      const top = A({ x0: 0, x1: W, y: 0, f: fit(H * 0.42) });
+      ring(top.ring);
+      rect(0, top.depth, S, Math.max(top.depth + S * 0.3, H * 0.25), roundBottom);
+      const ym = top.depth + (H - top.depth) * 0.05;
+      rect(W - S, top.depth, W, ym, plain);
+      const xe = hs + S * 0.15;
       const ye = H - hh;
-      const c = new Centre().move(xl, term).line(xl, yT + a).arc(cx, yT + a, rx, a, 180, 360).line(xr, ym)
-        .cubic(xr, ym + (ye - ym) * 0.3, xe + (xr - xe) * 0.52, ym + (ye - ym) * 0.52, xe, ye);
-      stroke(c, { start: 'butt', end: 'butt' });
+      const c = new Centre().move(W - hs, ym - S * 0.5).line(W - hs, ym)
+        .cubic(W - hs, ym + (ye - ym) * 0.3, xe + (W - hs - xe) * 0.52, ym + (ye - ym) * 0.52, xe, ye);
+      pieces.push(strokeOutline(c.pts, S, Sh, { start: 'hidden', end: 'hidden' }));
       rect(0, H - Sh, W, H);
       return { w: W, pieces };
     }
     case '3': {
       const m = H * 0.455;
-      const xru = xr - W * 0.035;
-      const rxu = (xru - xl) / 2;
-      const a1 = cap((m - yT) / 2, rxu);
-      const rb1 = rxu * 0.85;
-      const b1 = Math.max(0.5, Math.min(rb1 * 0.95, m - yT - a1));
-      const xm = W * 0.36;
-      const top = new Centre().move(xl, Math.max(yT + a1, Math.min(H * 0.23, yT + a1 + S))).line(xl, yT + a1)
-        .arc(xl + rxu, yT + a1, rxu, a1, 180, 360).line(xru, m - b1).arc(xru - rb1, m - b1, rb1, b1, 0, 90).line(xm, m);
-      stroke(top, { start: 'butt', end: 'butt' });
-      const a2 = cap((yB - m) / 2);
-      const rb2 = rx * 0.85;
-      const b2 = Math.max(0.5, Math.min(rb2 * 0.95, yB - a2 - m));
-      const bottom = new Centre().move(xm, m).line(xr - rb2, m).arc(xr - rb2, m + b2, rb2, b2, -90, 0).line(xr, yB - a2)
-        .arc(cx, yB - a2, rx, a2, 0, 180).line(xl, Math.min(yB - a2, Math.max(H * 0.77, yB - a2 - S)));
-      stroke(bottom, { start: 'butt', end: 'butt' });
+      const xu = W * 0.965;
+      const cq = W * 0.45;
+      const fu = fit((m + hh) / 2, xu);
+      const top = A({ x0: 0, x1: xu, y: 0, f: fu });
+      ring(top.ring);
+      rect(0, top.depth, S, Math.min(m - hh, Math.max(top.depth + S * 0.3, H * 0.24)), roundBottom);
+      const q1 = A({ x0: 2 * cq - xu, x1: xu, y: m + hh, dir: -1, f: fu, half: 'right' });
+      ring(q1.ring);
+      rect(xu - S, top.depth, xu, m + hh - q1.depth, plain);
+      rect(W * 0.36, m - hh, cq + 0.5, m + hh, [true, false, false, true]);
+      const fl = fit((H - m + hh) / 2);
+      const q2 = A({ x0: 2 * cq - W, x1: W, y: m - hh, f: fl, half: 'right' });
+      ring(q2.ring);
+      const bot = A({ x0: 0, x1: W, y: H, dir: -1, f: fl });
+      ring(bot.ring);
+      rect(W - S, m - hh + q2.depth, W, H - bot.depth, plain);
+      rect(0, Math.max(m + hh, Math.min(H - bot.depth - S * 0.3, H * 0.77)), S, H - bot.depth, roundTop);
       return { w: W, pieces };
     }
     case '4': {
@@ -296,31 +381,41 @@ function glyph(ch, W, H, S) {
         const dx = (xs + hs - hw) - hw;
         hw = Sd / 2 / Math.cos(Math.atan2(dx, yb));
       }
-      poly([[xs + hs - 2 * hw, 0, true], [xs + hs, 0, true], [2 * hw, yb, false], [0, yb, false]]);
+      ring([[xs + hs - 2 * hw, 0, true], [xs + hs, 0, true], [2 * hw, yb, false], [0, yb, false]]);
       return { w: W, pieces };
     }
     case '5': {
-      const bowl = H * 0.4 + hh;
-      const a = cap((yB - bowl) / 2);
+      const bowlTop = H * 0.4;
+      const f = fit((H - bowlTop) / 2);
       rect(0, 0, W * 0.96, Sh);
-      poly([[0, Sh * 0.5, false], [S, Sh * 0.5, false], [S, bowl + a, false], [0, bowl + a, true]]);
-      const c = new Centre().move(xl, bowl + a).arc(cx, bowl + a, rx, a, 180, 360).line(xr, yB - a)
-        .arc(cx, yB - a, rx, a, 0, 180).line(xl, Math.min(yB - a, Math.max(H * 0.78, yB - a - S)));
-      stroke(c, { start: 'hidden', end: 'butt' });
+      const right = A({ x0: 0, x1: W, y: bowlTop, f, half: 'right' });
+      ring(right.ring);
+      const left = A({ x0: 0, x1: W, y: bowlTop, f, half: 'left' });
+      const y5 = bowlTop + Sh + left.ai * 0.45;
+      ring(clipBelow(left.ring, y5));
+      rect(0, Sh * 0.5, S, y5, [false, false, false, true]);
+      const bot = A({ x0: 0, x1: W, y: H, dir: -1, f });
+      ring(bot.ring);
+      rect(W - S, bowlTop + right.depth, W, H - bot.depth, plain);
+      rect(0, Math.max(y5 + S, Math.min(H - bot.depth - S * 0.3, H * 0.78)), S, H - bot.depth, roundTop);
       return { w: W, pieces };
     }
     case '6':
     case '9': {
       // 9 is the 6 turned upside down.
-      const map = ch === '9' ? (x, y) => [W - x, H - y] : undefined;
+      if (ch === '9') map = (x, y) => [W - x, H - y];
       const term = H * 0.29;
-      const a1 = cap(term - yT - Math.min(S * 0.4, H * 0.03));
-      const bowl = H * 0.373 + hh;
-      const a2 = cap((yB - bowl) / 2);
-      const c = new Centre(map).move(xr, Math.max(term, yT + a1)).line(xr, yT + a1).arc(cx, yT + a1, rx, a1, 360, 180)
-        .line(xl, yB - a2).arc(cx, yB - a2, rx, a2, 180, 0).line(xr, bowl + a2).arc(cx, bowl + a2, rx, a2, 0, -180)
-        .line(xl, Math.min(yB - a2, bowl + a2 + S * 0.7));
-      pieces.push(strokeOutline(c.pts, S, Sh, { start: 'butt', end: 'hidden' }));
+      const top = A({ x0: 0, x1: W, y: 0, f: fit(term - S * 0.3) });
+      ring(top.ring);
+      rect(W - S, top.depth, W, Math.max(term, top.depth + S * 0.2), roundBottom);
+      const bowlTop = H * 0.373;
+      const fb = fit((H - bowlTop) / 2);
+      const bowl = A({ x0: 0, x1: W, y: bowlTop, f: fb });
+      const bot = A({ x0: 0, x1: W, y: H, dir: -1, f: fb });
+      ring(bowl.ring);
+      ring(bot.ring);
+      rect(0, top.depth, S, H - bot.depth, plain);
+      rect(W - S, bowlTop + bowl.depth, W, H - bot.depth, plain);
       return { w: W, pieces };
     }
     case '7': {
@@ -334,21 +429,30 @@ function glyph(ch, W, H, S) {
       }
       const xt = w - hw;
       const xb = hw + w * 0.11;
-      poly([[0, 0, true], [w, 0, true], [w - Sh * tan, Sh, false], [0, Sh, true]]);
-      poly([[xt - hw, 0, false], [xt + hw, 0, true], [xb + hw, H, true], [xb - hw, H, true]]);
+      ring([[0, 0, true], [w, 0, true], [w - Sh * tan, Sh, false], [0, Sh, true]]);
+      ring([[xt - hw, 0, false], [xt + hw, 0, true], [xb + hw, H, true], [xb - hw, H, true]]);
       return { w, pieces };
     }
     case '8': {
       const waist = H * 0.455;
-      const rxt = rx - W * 0.035;
-      const at = cap((waist - yT) / 2, rxt);
-      const top = new Centre().move(cx - rxt, yT + at).arc(cx, yT + at, rxt, at, 180, 360).line(cx + rxt, waist - at)
-        .arc(cx, waist - at, rxt, at, 0, 180).line(cx - rxt, yT + at);
-      pieces.push(strokeOutline(top.pts, S, Sh, { closed: true }));
-      const ab = cap((yB - waist) / 2);
-      const bottom = new Centre().move(xl, waist + ab).arc(cx, waist + ab, rx, ab, 180, 360).line(xr, yB - ab)
-        .arc(cx, yB - ab, rx, ab, 0, 180).line(xl, waist + ab);
-      pieces.push(strokeOutline(bottom.pts, S, Sh, { closed: true }));
+      const x0 = W * 0.04;
+      const x1 = W - W * 0.04;
+      const ht = waist + hh;
+      const ft = fit(ht / 2, x1 - x0);
+      const t1 = A({ x0, x1, y: 0, f: ft });
+      const t2 = A({ x0, x1, y: ht, dir: -1, f: ft });
+      ring(t1.ring);
+      ring(t2.ring);
+      rect(x0, t1.depth, x0 + S, ht - t2.depth, plain);
+      rect(x1 - S, t1.depth, x1, ht - t2.depth, plain);
+      const yb = waist - hh;
+      const fb = fit((H - yb) / 2);
+      const b1 = A({ x0: 0, x1: W, y: yb, f: fb });
+      const b2 = A({ x0: 0, x1: W, y: H, dir: -1, f: fb });
+      ring(b1.ring);
+      ring(b2.ring);
+      rect(0, yb + b1.depth, S, H - b2.depth, plain);
+      rect(W - S, yb + b1.depth, W, H - b2.depth, plain);
       return { w: W, pieces };
     }
     default:
