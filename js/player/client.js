@@ -3,14 +3,15 @@
 // engine directly in the page.
 
 import { createPlayerHost } from './engine.js';
-import { parsePlayerLink } from './links.js';
+import { parsePlayerLink, trackKeyFor } from './links.js';
+import { paletteFromImage } from './palette.js';
 
 export const PLAYER_CONFIG_KEY = 'hush-player:v1';
 export const PLAYER_LIVE_KEY = 'hush-player:live';
 
 const chromeApi = globalThis.chrome;
 const HAS_EXTENSION = !!(chromeApi?.runtime?.id && chromeApi?.storage?.session && chromeApi?.storage?.local);
-const DEFAULT_CONFIG = Object.freeze({ url: '', loop: false, volume: 70, position: 0, tempo: {}, meta: null });
+const DEFAULT_CONFIG = Object.freeze({ url: '', loop: false, volume: 70, position: 0, tempo: {}, meta: null, autoTempo: true });
 
 function extensionClient() {
   let config = { ...DEFAULT_CONFIG };
@@ -73,6 +74,22 @@ function pageClient() {
     try { localStorage.setItem(PLAYER_CONFIG_KEY, JSON.stringify(config)); } catch {}
   };
   let host = null;
+  // Without the extension, cover colours only work for CORS-enabled images.
+  let paletteUrl = '';
+  const pagePalette = () => {
+    const thumb = playerView(snapshot()).thumbnail;
+    if (!thumb || thumb === paletteUrl) return;
+    paletteUrl = thumb;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const palette = paletteFromImage(img, (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }));
+        if (palette && paletteUrl === thumb) { live = { ...(live || {}), palette, paletteFor: thumb }; notify(); }
+      } catch {}
+    };
+    img.src = thumb;
+  };
   const ensureHost = () => {
     if (host) return host;
     const box = document.createElement('div');
@@ -81,6 +98,7 @@ function pageClient() {
     document.body.append(box);
     host = createPlayerHost(box, (state) => {
       live = { ...(live || {}), ...state, playing: state.status === 'playing' || state.status === 'buffering' };
+      pagePalette();
       if (state.url && ['paused', 'ended'].includes(state.status)) saveConfig({ position: state.status === 'ended' ? 0 : state.position });
       notify();
     });
@@ -111,7 +129,7 @@ function pageClient() {
       if (cmd === 'loop') saveConfig({ loop: !!payload.value });
       if (cmd === 'tempo') {
         const tempo = { ...(config.tempo || {}) };
-        tempo[payload.key] = { bpm: payload.bpm, at: payload.at };
+        tempo[payload.key] = { bpm: payload.bpm, at: payload.at, source: 'tap' };
         saveConfig({ tempo });
         notify();
         return { ok: true };
@@ -130,6 +148,7 @@ function pageClient() {
         return { ok: true };
       }
       if (cmd === 'meta') return { ok: true };
+      if (cmd === 'autotempo') { saveConfig({ autoTempo: payload.value !== false }); notify(); return { ok: true }; }
       if (!host) {
         notify();
         return { ok: cmd === 'volume' || cmd === 'loop' };
@@ -152,6 +171,11 @@ export function playerView(snapshot) {
   const parsed = url ? parsePlayerLink(url) : null;
   const link = parsed?.ok ? parsed.link : null;
   const meta = config.meta && config.meta.url === url ? config.meta : null;
+  const sameLive = live?.url === url;
+  const trackKey = link ? trackKeyFor({ key: link.key, kind: link.kind, trackId: sameLive ? live.trackId : '', title: sameLive ? live.title : '' }) : '';
+  const tempoEntry = (config.tempo?.[trackKey]?.bpm ? config.tempo[trackKey] : null)
+    || (config.tempo?.[link?.key]?.bpm ? config.tempo[link.key] : null);
+  const thumbnail = live?.thumbnail || meta?.thumbnail || youtubeThumb(link);
   const status = live?.url === url ? (live.status || 'idle') : (url ? 'idle' : 'empty');
   const playing = status === 'playing' || status === 'buffering';
   const now = Date.now();
@@ -167,7 +191,9 @@ export function playerView(snapshot) {
     label: link?.label || '',
     title: live?.title || live?.metaTitle || meta?.title || link?.title || '',
     artist: live?.artist || live?.metaArtist || meta?.artist || '',
-    thumbnail: live?.thumbnail || meta?.thumbnail || youtubeThumb(link),
+    thumbnail,
+    palette: sameLive && Array.isArray(live.palette) && live.paletteFor === thumbnail ? live.palette : null,
+    trackKey,
     status,
     playing,
     position,
@@ -179,7 +205,8 @@ export function playerView(snapshot) {
     preview: !!live?.preview,
     volume: Number.isFinite(Number(config.volume)) ? Number(config.volume) : 70,
     loop: !!config.loop,
-    tempo: link ? config.tempo?.[link.key] || null : null
+    tempo: link ? tempoEntry : null,
+    autoTempo: config.autoTempo !== false
   };
 }
 

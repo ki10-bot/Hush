@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.1.3
+# Browser acceptance · Hush 2.2.0
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -74,10 +74,12 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Loop is off on first use, toggles per click and survives reloads.
 - [ ] Music keeps playing after closing the Hush tab and while browsing other sites; volume changes apply immediately.
 - [ ] After a long pause (offscreen document closed) Play resumes at the saved position.
-- [ ] Effects Polarlicht, Puls, Glühwürmchen, Horizont and Aus switch live; nothing animates while paused.
-- [ ] Tap-Tempo: four taps set the BPM, the visuals follow it, and the value is remembered per track.
-- [ ] Reduced motion (system or "Animationen" off) keeps the visuals calm and stops the wallpaper breathing.
+- [ ] Reduced motion (system or "Animationen" off) keeps the visuals calm (no ripples, slower motion).
 - [ ] `newtab.html#app=player` opens the player.
+- [ ] Effects: Horizon (default), Strings, Spectrum, Ring, Edge glow, Off. Aurora, Pulse and Fireflies are gone; old settings switch to Horizon.
+- [ ] With a known tempo the effects hit exactly on the beat (kick on every beat, accents on 1 and 3); without a tempo they only breathe slowly and never move off-beat.
+- [ ] The tempo is looked up automatically (Settings → Tempo automatisch erkennen); the tempo button shows the BPM. One tap on the beat aligns the phase, three or more taps set a new tempo.
+- [ ] Effect colours come from the cover/thumbnail of the playing track and blend over ~1.4 s when the track changes; grey covers give calm neutral colours.
 
 ## Dock on websites
 
@@ -89,6 +91,17 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Hidden websites are listed in Settings → Dock auf Websites and can be restored there; the main switch re-enables the dock everywhere.
 - [ ] Fullscreen video hides the dock; page styles never leak into the dock and vice versa.
 - [ ] The page cannot see the user's dock items: icons are data URLs and the shadow root is closed.
+
+## Opening a site
+
+- [ ] Clicking a site in the dock, desktop, explorer or search immediately shows a frosted veil; the site icon glides from the click position to the centre with its name and a quiet shimmer line.
+- [ ] Fast pages never cut the animation off half-way: navigation only starts after the 240 ms intro, then the picture simply rests until the page replaces Hush.
+- [ ] Opening in a new or background tab, or switching to an already open tab, shows no overlay; Back to Hush never shows a stuck overlay.
+- [ ] Reduced motion: no flight or breathing, only a short fade.
+
+- [ ] The pin button (last icon) pins exactly the current page URL (without #fragment); it then shows the pinned state and unpins on the next click. The pin appears immediately on websites and in Hush.
+- [ ] With auto-hide the dock hides after 240 ms (25 % faster than on the start screen).
+- [ ] Accidental reveal: after the dock popped up and the pointer left quickly (or the page was clicked right below it) once or twice, the dock needs a longer rest at the very bottom edge to appear, so page elements underneath stay clickable. Using the dock on purpose, or ~25 s of quiet, makes it relaxed again.
 
 ## Safety
 

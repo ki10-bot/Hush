@@ -14,7 +14,7 @@ export function sanitizeWebDockPrefs(raw) {
   const blocked = Array.isArray(raw?.blocked)
     ? [...new Set(raw.blocked.map((host) => String(host || '').trim().toLowerCase()).filter((host) => /^[a-z0-9.-]{1,253}$/.test(host)))].slice(0, 500)
     : [];
-  return { disabled: raw?.disabled === true, blocked };
+  return { disabled: raw?.disabled === true, autoHide: raw?.autoHide !== false, blocked };
 }
 
 export async function readWebDockPrefs() {

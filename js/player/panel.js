@@ -2,7 +2,7 @@
 // dock Hush shows on other websites, so both look and behave the same.
 
 import { playerView } from './client.js';
-import { defaultBpm, createTapTempo } from './tempo.js';
+import { createTapTempo } from './tempo.js';
 
 const S = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 export const PLAYER_ICONS = Object.freeze({
@@ -205,16 +205,33 @@ export function createPlayerPanel(options) {
     seeking = false;
     send('seek', { ms });
   });
+  // Tapping: three or more taps set the tempo; one or two taps on a song
+  // whose tempo is already known only line the visuals up with the beat.
+  // The last tap is stored as a position in the track, so the beat stays
+  // right after seeking or reloading.
+  let tapTimer = 0;
+  let lastTapAt = 0;
   refs.tempo.addEventListener('click', () => {
-    if (!view.key) return;
+    const key = view.trackKey || view.key;
+    if (!key) return;
+    lastTapAt = Math.round(playerView(client.snapshot()).position);
     const result = tapper.tap();
     if (result) {
-      // The last tap marks a beat; remember it as a position in the track so
-      // the visuals stay on the beat after seeking or reloading.
-      const at = Math.round(playerView(client.snapshot()).position);
-      pendingTempo = { key: view.key, bpm: result.bpm, at };
-      send('tempo', { key: view.key, bpm: result.bpm, at });
+      pendingTempo = { key, bpm: result.bpm, at: lastTapAt };
+      send('tempo', { key, bpm: result.bpm, at: lastTapAt });
     }
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => {
+      const count = tapper.count();
+      tapper.reset();
+      const bpm = currentBpm();
+      if (count > 0 && count < 3 && bpm) {
+        pendingTempo = { key, bpm, at: lastTapAt };
+        send('tempo', { key, bpm, at: lastTapAt });
+        flash('Takt angeglichen.', 2500);
+      }
+      renderTempo();
+    }, 2100);
     renderTempo();
   });
 
@@ -253,16 +270,26 @@ export function createPlayerPanel(options) {
   }
 
   function currentBpm() {
-    if (pendingTempo && pendingTempo.key === view.key) return pendingTempo.bpm;
-    return view.tempo?.bpm || defaultBpm(view.key);
+    if (pendingTempo && pendingTempo.key === (view.trackKey || view.key)) return pendingTempo.bpm;
+    return view.tempo?.bpm || 0;
   }
 
   function renderTempo() {
     if (!effects) return;
     const taps = tapper.count();
+    const bpm = currentBpm();
     refs.tempo.disabled = !view.key;
-    refs.tempo.innerHTML = `${PLAYER_ICONS.tap}<span>${taps > 0 && taps < 3 ? t('Weiter tippen …') : `${currentBpm()} BPM`}</span>`;
-    refs.tempo.title = t('Im Takt tippen, damit die Effekte zur Musik passen');
+    let label;
+    if (taps > 0 && taps < 3) label = t(bpm ? 'Tippen …' : 'Weiter tippen …');
+    else if (bpm) label = `${Math.round(bpm)} BPM`;
+    else label = t('Takt tippen');
+    refs.tempo.innerHTML = `${PLAYER_ICONS.tap}<span></span>`;
+    refs.tempo.querySelector('span').textContent = label;
+    refs.tempo.classList.toggle('is-auto', !!bpm && view.tempo?.source === 'auto' && !pendingTempo);
+    refs.tempo.classList.toggle('is-missing', !bpm);
+    refs.tempo.title = t(bpm
+      ? 'Tippe einmal auf den Schlag, um den Takt anzugleichen – oder mehrmals für ein neues Tempo'
+      : 'Im Takt tippen, damit die Effekte zur Musik passen');
     refs.tempo.setAttribute('aria-label', refs.tempo.title);
   }
 
@@ -409,7 +436,7 @@ export function createPlayerPanel(options) {
   }
 
   const unsubscribe = client.subscribe(() => {
-    if (pendingTempo && view.tempo?.bpm === pendingTempo.bpm) pendingTempo = null;
+    if (pendingTempo && view.tempo?.bpm === pendingTempo.bpm && view.tempo?.at === pendingTempo.at) pendingTempo = null;
     if (open) render();
     options.onChange?.(playerView(client.snapshot()));
   });

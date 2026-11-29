@@ -191,3 +191,13 @@ export function oembedUrl(link) {
   if (link.source === 'soundcloud') return `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(link.url)}`;
   return '';
 }
+
+// Tempo is remembered per song: a whole playlist shares one link key, so its
+// songs are told apart by the track id (or title) the player reports.
+export function trackKeyFor(state) {
+  const key = String(state?.key || '');
+  if (!key) return '';
+  if (state.kind !== 'playlist') return key;
+  const track = String(state.trackId || state.title || '').slice(0, 80);
+  return track ? `${key}#${track}` : key;
+}

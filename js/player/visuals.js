@@ -1,36 +1,33 @@
 // Visuals that move with the music.
 //
-// The embedded players are cross-origin iframes, so their audio cannot be
-// analysed with Web Audio. Instead a small "conductor" works out where the
-// beat is from the track position and a tempo (a calm default per track, or
-// what you tapped in the player). On top of the beat it adds a bar accent,
-// a slow phrase swell over 16 bars and a little per-bar variation. From that it
-// produces two signals, `beat` (a short kick) and `energy` (the slow level),
-// which drive four scenes:
+// The embedded players are cross-origin, so their audio can't be analysed.
+// What Hush does know exactly is the song's position and – looked up from
+// Deezer or tapped in – its tempo. From those the conductor builds a drum
+// pattern that sits on the real beat grid:
 //
-//   aurora  – northern lights that sway and brighten with the music
-//   pulse   – soft rings ripple out of the dock icon and the wallpaper breathes
-//   embers  – glowing sparks drift upwards and flare on the beat
-//   horizon – a calm waveform line glows just above the dock
+//   kick   on every beat, strongest on 1 and 3       → big, low movement
+//   snare  on 2 and 4                                 → mid movement
+//   hat    on the off-beats (8ths)                    → small, fast shimmer
 //
-// Everything is drawn on one canvas behind the desktop. Nothing runs while
-// music is paused and the fade-out has ended.
+// Every movement starts on a beat with an instant attack and a short decay,
+// so the picture snaps to the music instead of wandering. When the tempo isn't
+// known yet, the scenes only breathe slowly – better calm than off-beat.
+//
+// The playback clock is smoothed: position reports from the player arrive in
+// bursts, so the clock runs on its own and is nudged towards each report
+// instead of jumping (jumps would shift the beat).
+//
+// Colours come from the cover (see palette.js) and blend over when the song
+// changes.
 
 import { defaultBpm } from './tempo.js';
 
-export const VISUAL_MODES = Object.freeze(['aurora', 'pulse', 'embers', 'horizon', 'off']);
+export const VISUAL_MODES = Object.freeze(['horizon', 'strings', 'spectrum', 'ring', 'edge', 'off']);
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, k) => a + (b - a) * k;
-
-function hash(n) {
-  let x = Math.imul((n | 0) ^ 0x9e3779b9, 0x85ebca6b);
-  x ^= x >>> 13;
-  x = Math.imul(x, 0xc2b2ae35);
-  x ^= x >>> 16;
-  return (x >>> 0) / 4294967295;
-}
+const easeOut = (u) => 1 - Math.pow(1 - clamp(u, 0, 1), 3);
 
 function hashString(text = '') {
   let h = 2166136261;
@@ -41,114 +38,92 @@ function hashString(text = '') {
   return h >>> 0;
 }
 
-// Smooth 1D value noise.
-function noise(x, seed = 0) {
-  const i = Math.floor(x);
-  const f = x - i;
-  const u = f * f * (3 - 2 * f);
-  return lerp(hash(i + seed * 7919), hash(i + 1 + seed * 7919), u);
+// Fallback colours when a song has no cover.
+function fallbackPalette(key) {
+  const families = [[188, 214, 262], [158, 186, 228], [326, 284, 214], [34, 12, 330], [204, 168, 120]];
+  const base = families[hashString(key || 'hush') % families.length];
+  return base.map((h) => ({ h, s: 0.7, l: 0.66 }));
 }
 
-function hsla(h, s, l, a) {
-  return `hsla(${((h % 360) + 360) % 360}, ${s}%, ${l}%, ${a})`;
-}
-
-// A calm palette per track: three neighbouring hues.
-function paletteFor(key) {
-  const seed = hashString(key || 'hush');
-  const families = [
-    [158, 186, 268], // northern lights: green, teal, violet
-    [196, 228, 288], // cold blue to lilac
-    [328, 286, 210], // rose, violet, blue
-    [168, 140, 52],  // teal, green, warm gold
-    [24, 342, 266]   // ember, rose, violet
-  ];
-  const base = families[seed % families.length];
-  const shift = (seed >>> 8) % 18 - 9;
-  return base.map((h) => h + shift);
+function mixHue(a, b, k) {
+  let d = ((b - a) % 360 + 540) % 360 - 180;
+  return (a + d * k + 360) % 360;
 }
 
 export function createConductor() {
-  let energy = 0;
-  let lastBeatIndex = null;
+  let level = 0;
+  let lastBeat = null;
   return {
-    /**
-     * @returns {{beat:number, energy:number, accent:number, phase:number, onBeat:boolean, bar:number, bpm:number}}
-     */
-    step(view, positionMs, dt, reduce) {
+    step(view, position, dt, reduce) {
       const playing = !!view?.playing && view.status !== 'buffering';
+      const known = !!view?.tempo?.bpm;
       const bpm = clamp(Number(view?.tempo?.bpm) || defaultBpm(view?.key || ''), 40, 200);
       const beatMs = 60000 / bpm;
-      const anchor = Number(view?.tempo?.at) || 0;
-      const rel = positionMs - anchor;
-      const beatIndex = Math.floor(rel / beatMs);
-      const frac = (rel - beatIndex * beatMs) / beatMs;
-      const bar = Math.floor(beatIndex / 4);
+      const rel = position - (Number(view?.tempo?.at) || 0);
+      const beatPos = rel / beatMs;
+      const beatIndex = Math.floor(beatPos);
+      const frac = beatPos - beatIndex;
       const inBar = ((beatIndex % 4) + 4) % 4;
-      const accent = inBar === 0 ? 1 : inBar === 2 ? 0.78 : 0.56;
-      const seed = hashString(view?.key || '');
-      const variation = 0.78 + hash(bar + seed) * 0.34;
-      const phrase = 0.81 + 0.19 * Math.sin((rel / (beatMs * 64)) * TAU - Math.PI / 2);
-      const intro = clamp(positionMs / 9000, 0.35, 1);
-      const target = playing ? clamp(phrase * variation * intro, 0, 1) : 0;
-      const speed = playing ? 1.6 : 0.9;
-      energy = lerp(energy, target, 1 - Math.exp(-dt * speed / 1000 * 2.2));
-      const kickLen = clamp(beatMs * 0.42, 110, 260);
-      const kick = Math.exp(-(frac * beatMs) / kickLen * 2.4);
-      const beat = (reduce ? 0.25 : 1) * kick * accent * energy;
-      const onBeat = playing && lastBeatIndex !== null && beatIndex !== lastBeatIndex && beatIndex > lastBeatIndex;
-      lastBeatIndex = playing ? beatIndex : null;
-      return { beat, energy, accent, phase: frac, onBeat, bar, bpm, inBar };
+      // Fast attack when music starts, gentle release when it stops.
+      const target = playing ? 1 : 0;
+      const speed = playing ? 1 / 220 : 1 / 650;
+      level = lerp(level, target, 1 - Math.exp(-dt * speed));
+      const phrase = 0.88 + 0.12 * Math.sin(((beatPos / 64) * TAU) - Math.PI / 2);
+      const gain = (reduce ? 0.3 : 1) * level * (known ? 1 : 0);
+      const decay = (ms) => Math.exp(-(frac * beatMs) / ms);
+      const tau = clamp(beatMs * 0.2, 60, 150);
+      const kickAccent = inBar === 0 ? 1 : inBar === 2 ? 0.86 : 0.66;
+      const kick = decay(tau) * kickAccent * gain * phrase;
+      const snare = (inBar === 1 || inBar === 3 ? decay(tau * 0.9) : 0) * gain * phrase;
+      const hatFrac = (frac + 0.5) % 1;
+      const hat = Math.exp(-(hatFrac * beatMs) / clamp(beatMs * 0.08, 25, 60)) * 0.8 * gain;
+      const onBeat = playing && known && lastBeat !== null && beatIndex > lastBeat && beatIndex - lastBeat < 3;
+      lastBeat = playing && known ? beatIndex : null;
+      return { known, bpm, beatMs, beatPos, beatIndex, frac, inBar, kick, snare, hat, level, onBeat, accent: kickAccent };
     },
-    energy: () => energy,
-    reset() { energy = 0; lastBeatIndex = null; }
+    level: () => level,
+    reset() { level = 0; lastBeat = null; }
   };
-}
-
-function makeSprite(size = 64) {
-  const sprite = document.createElement('canvas');
-  sprite.width = sprite.height = size;
-  const c = sprite.getContext('2d');
-  const g = c.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.18, 'rgba(255,255,255,.85)');
-  g.addColorStop(0.45, 'rgba(255,255,255,.22)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  c.fillStyle = g;
-  c.fillRect(0, 0, size, size);
-  return sprite;
 }
 
 /**
  * @param {object} options
  * @param {HTMLCanvasElement} options.canvas
- * @param {() => {x:number,y:number}|null} [options.origin] Where pulse rings start (dock icon).
- * @param {() => HTMLElement[]} [options.breathers]  Elements that breathe in "pulse" mode.
+ * @param {() => {x:number,y:number}|null} [options.origin] Dock player icon centre.
  * @param {(signal:{beat:number, energy:number}) => void} [options.onSignal]
  */
 export function createMusicVisuals(options) {
   const { canvas } = options;
-  const ctx = canvas.getContext('2d', { alpha: true });
-  const low = document.createElement('canvas');
-  const lowCtx = low.getContext('2d', { alpha: true });
+  const ctx = canvas?.getContext?.('2d', { alpha: true }) || null;
+  if (!ctx) {
+    // No canvas support: keep the API so the player works without effects.
+    return { update() {}, setMode() {}, setReducedMotion() {}, get mode() { return 'off'; }, destroy() {} };
+  }
   const conductor = createConductor();
-  let sprite = null;
-  let mode = 'aurora';
+  let mode = 'horizon';
   let reduce = false;
   let view = null;
-  let viewAt = 0;
+  let reported = 0;
+  let reportedAt = 0;
+  let clock = 0;
+  let clockReady = false;
   let raf = 0;
   let last = 0;
   let width = 0;
   let height = 0;
   let dpr = 1;
-  let rings = [];
-  let embers = [];
-  let palette = paletteFor('');
-  let paletteKey = null;
-  let clock = 0;
   let idleFrames = 0;
-  let breathing = false;
+  let paletteKey = null;
+  let colors = fallbackPalette('');
+  let fromColors = colors;
+  let toColors = colors;
+  let colorMix = 1;
+  // Scene state
+  let ripples = [];
+  let plucks = [];
+  let echoes = [];
+  let bars = [];
+  let peaks = [];
 
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -158,253 +133,359 @@ export function createMusicVisuals(options) {
     canvas.height = Math.round(height * dpr);
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
-    low.width = Math.max(1, Math.round(width / 6));
-    low.height = Math.max(1, Math.round(height / 6));
-    embers = [];
+    bars = [];
+    peaks = [];
   }
 
-  function positionNow(now) {
-    if (!view) return 0;
-    let pos = Number(view.position) || 0;
-    if (view.playing && view.status === 'playing') pos += now - viewAt;
-    if (view.duration) pos = Math.min(pos, view.duration);
-    return pos;
-  }
+  // --- colours -------------------------------------------------------------
 
-  function ensurePalette() {
-    const key = view?.key || '';
+  let waitStart = 0;
+  let waitKey = '';
+  function syncPalette(now) {
+    const palette = Array.isArray(view?.palette) && view.palette.length >= 3 ? view.palette : null;
+    let key;
+    if (palette) {
+      key = JSON.stringify(palette);
+    } else {
+      // The cover's colours may still be on their way: keep the current
+      // colours for a moment instead of flashing the fallback.
+      const trackKey = view?.trackKey || view?.key || '';
+      if (trackKey !== waitKey) { waitKey = trackKey; waitStart = now; }
+      if (paletteKey && view?.thumbnail && now - waitStart < 4000) return;
+      key = `fallback:${view?.key || ''}`;
+    }
     if (key === paletteKey) return;
     paletteKey = key;
-    palette = paletteFor(key);
+    fromColors = currentColors();
+    toColors = palette ? palette.slice(0, 3) : fallbackPalette(view?.key || '');
+    colorMix = 0;
   }
 
-  // Aurora: drawn small and scaled up, which blurs it for free.
-  function drawAurora(sig, t) {
-    const w = low.width;
-    const h = low.height;
-    lowCtx.clearRect(0, 0, w, h);
-    lowCtx.globalCompositeOperation = 'lighter';
-    const curtains = 3;
-    for (let k = 0; k < curtains; k += 1) {
-      const hue = palette[k];
-      const baseY = h * (0.16 + k * 0.1);
-      const amp = h * (0.06 + 0.05 * sig.energy) * (1 + k * 0.25);
-      const speed = 0.00006 * (1 + k * 0.35) * (0.6 + sig.energy);
-      const depth = h * (0.22 + 0.18 * sig.energy + 0.12 * sig.beat);
-      const alpha = (0.18 + 0.36 * sig.energy + 0.32 * sig.beat) * (1 - k * 0.18);
-      const grad = lowCtx.createLinearGradient(0, baseY - amp, 0, baseY + depth + amp);
-      grad.addColorStop(0, hsla(hue, 80, 62, 0));
-      grad.addColorStop(0.18, hsla(hue, 82, 64, alpha));
-      grad.addColorStop(0.5, hsla(hue + 18, 74, 56, alpha * 0.45));
-      grad.addColorStop(1, hsla(hue + 30, 70, 50, 0));
-      lowCtx.fillStyle = grad;
-      lowCtx.beginPath();
-      const step = Math.max(2, Math.round(w / 90));
-      const top = [];
-      for (let x = -step; x <= w + step; x += step) {
-        const nx = x / w;
-        const y = baseY
-          + Math.sin(nx * TAU * (1.1 + k * 0.4) + t * speed * 1000 * 0.9 + k) * amp
-          + (noise(nx * 3 + t * speed * 300, k + 1) - 0.5) * amp * 1.6;
-        top.push([x, y]);
-      }
-      lowCtx.moveTo(top[0][0], top[0][1]);
-      top.forEach(([x, y]) => lowCtx.lineTo(x, y));
-      for (let i = top.length - 1; i >= 0; i -= 1) {
-        const [x, y] = top[i];
-        const ray = 0.55 + noise(x * 0.09 + t * 0.00025, k + 9) * 0.9;
-        lowCtx.lineTo(x, y + depth * ray);
-      }
-      lowCtx.closePath();
-      lowCtx.fill();
-      // Vertical rays that shimmer with the beat.
-      const rayCount = Math.round(w / 3);
-      for (let r = 0; r < rayCount; r += 1) {
-        const idx = Math.floor((r / rayCount) * (top.length - 1));
-        const [x, y] = top[idx];
-        const n = noise(r * 0.37 + t * 0.0006 * (1 + sig.energy), k + 21);
-        const a = Math.max(0, n - 0.55) * (0.5 + sig.beat * 1.6) * alpha;
-        if (a < 0.01) continue;
-        lowCtx.fillStyle = hsla(hue - 10, 90, 78, a);
-        lowCtx.fillRect(x, y, 1, depth * (0.6 + n * 0.6));
-      }
-    }
-    lowCtx.globalCompositeOperation = 'source-over';
-    ctx.save();
-    ctx.globalAlpha = 0.9;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(low, 0, 0, width, height);
-    ctx.restore();
+  function currentColors() {
+    return fromColors.map((from, i) => {
+      const to = toColors[i];
+      return { h: mixHue(from.h, to.h, colorMix), s: lerp(from.s, to.s, colorMix), l: lerp(from.l, to.l, colorMix) };
+    });
   }
 
-  function drawPulse(sig, now) {
-    const origin = options.origin?.() || { x: width / 2, y: height - 40 };
-    if (sig.onBeat) {
-      rings.push({ born: now, strength: 0.35 + sig.energy * 0.65 * (sig.inBar === 0 ? 1 : 0.7), hue: palette[sig.inBar % 3] });
-      if (rings.length > 14) rings.shift();
+  function color(i, alpha, lightShift = 0) {
+    const c = colors[((i % 3) + 3) % 3];
+    return `hsla(${c.h.toFixed(1)}, ${Math.round(c.s * 100)}%, ${Math.round(clamp(c.l + lightShift, 0, 1) * 100)}%, ${clamp(alpha, 0, 1).toFixed(3)})`;
+  }
+
+  // --- clock ---------------------------------------------------------------
+
+  function stepClock(dt, now) {
+    if (!view) return 0;
+    const running = view.playing && view.status === 'playing';
+    const target = reported + (running ? now - reportedAt : 0);
+    if (!clockReady || !running) {
+      clock = target;
+      clockReady = true;
+      return clock;
     }
-    const maxR = Math.hypot(width, height) * 0.75;
-    const life = 2600;
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    // Soft glow at the origin.
-    const glowR = 90 + sig.energy * 120 + sig.beat * 90;
-    const glow = ctx.createRadialGradient(origin.x, origin.y, 0, origin.x, origin.y, glowR);
-    glow.addColorStop(0, hsla(palette[0], 70, 66, 0.10 + sig.beat * 0.28));
-    glow.addColorStop(1, hsla(palette[0], 70, 60, 0));
-    ctx.fillStyle = glow;
-    ctx.fillRect(origin.x - glowR, origin.y - glowR, glowR * 2, glowR * 2);
-    rings = rings.filter((ring) => now - ring.born < life);
-    for (const ring of rings) {
-      const p = (now - ring.born) / life;
-      const eased = 1 - Math.pow(1 - p, 3);
-      const r = 26 + eased * maxR;
-      const a = ring.strength * Math.pow(1 - p, 2.2) * 0.42;
-      ctx.lineWidth = 1 + (1 - p) * 5 * ring.strength;
-      ctx.strokeStyle = hsla(ring.hue, 70, 72, a);
+    clock += dt;
+    const error = target - clock;
+    if (Math.abs(error) > 450) clock = target;
+    else clock += error * Math.min(1, dt / 700);
+    return clock;
+  }
+
+  // --- scenes --------------------------------------------------------------
+
+  // A phase that moves in a quick eased step on each beat and then rests, so
+  // the shapes visibly move *on* the beat.
+  function beatPhase(sig) {
+    if (!sig.known) return clockPhase();
+    return sig.beatIndex + easeOut(sig.frac / 0.3);
+  }
+  function clockPhase() { return clock / 1700; }
+
+  function breathe() {
+    return 0.5 + 0.5 * Math.sin(clock / 1900 * TAU);
+  }
+
+  function drawGlowLine(points, colorIndex, alpha, lineWidth, gradientFade = true) {
+    if (points.length < 2) return;
+    const stroke = (a, w) => {
       ctx.beginPath();
-      ctx.arc(origin.x, origin.y, r, 0, TAU);
-      ctx.stroke();
-      ctx.lineWidth = 14 * (1 - p);
-      ctx.strokeStyle = hsla(ring.hue, 70, 62, a * 0.18);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawEmbers(sig, dt, t) {
-    const target = Math.round(clamp((width * height) / 16000, 36, 110));
-    while (embers.length < target) {
-      embers.push({
-        x: Math.random() * width,
-        y: height + Math.random() * height,
-        vy: 12 + Math.random() * 30,
-        sway: 10 + Math.random() * 30,
-        size: 2 + Math.random() * 5,
-        phase: Math.random() * TAU,
-        hue: palette[Math.floor(Math.random() * 3)],
-        flare: 0,
-        pick: Math.random()
-      });
-    }
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    const lift = 0.35 + sig.energy * 1.4 + sig.beat * 1.6;
-    for (const p of embers) {
-      if (sig.onBeat && p.pick < 0.22 + sig.energy * 0.3) p.flare = 1;
-      p.flare = Math.max(0, p.flare - dt / 520);
-      p.y -= (p.vy * lift * dt) / 1000;
-      const x = p.x + Math.sin(t * 0.0006 + p.phase) * p.sway;
-      if (p.y < -30) {
-        p.y = height + 20 + Math.random() * 60;
-        p.x = Math.random() * width;
-        p.hue = palette[Math.floor(Math.random() * 3)];
+      ctx.moveTo(points[0][0], points[0][1]);
+      for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i][0], points[i][1]);
+      if (gradientFade) {
+        const g = ctx.createLinearGradient(points[0][0], 0, points[points.length - 1][0], 0);
+        g.addColorStop(0, color(colorIndex, 0));
+        g.addColorStop(0.18, color(colorIndex, a * 0.8));
+        g.addColorStop(0.5, color(colorIndex + 1, a, 0.06));
+        g.addColorStop(0.82, color(colorIndex + 2, a * 0.8));
+        g.addColorStop(1, color(colorIndex + 2, 0));
+        ctx.strokeStyle = g;
+      } else {
+        ctx.strokeStyle = color(colorIndex, a);
       }
-      const fade = clamp(p.y / height, 0, 1);
-      const twinkle = 0.55 + 0.45 * Math.sin(t * 0.003 + p.phase * 3);
-      const a = (0.12 + 0.35 * sig.energy) * twinkle * (0.25 + fade * 0.75) + p.flare * 0.65;
-      const s = p.size * (1 + p.flare * 1.8 + sig.beat * 0.4) * 4;
-      ctx.globalAlpha = clamp(a, 0, 1);
-      ctx.drawImage(tinted(p.hue), x - s / 2, p.y - s / 2, s, s);
-    }
-    ctx.restore();
+      ctx.lineWidth = w;
+      ctx.stroke();
+    };
+    stroke(alpha * 0.16, lineWidth * 7);
+    stroke(alpha * 0.32, lineWidth * 2.8);
+    stroke(Math.min(1, alpha * 1.1), lineWidth);
   }
 
-  const tintCache = new Map();
-  function tinted(hue) {
-    const key = Math.round(hue);
-    if (tintCache.has(key)) return tintCache.get(key);
-    sprite ||= makeSprite();
-    const c = document.createElement('canvas');
-    c.width = c.height = sprite.width;
-    const cc = c.getContext('2d');
-    cc.drawImage(sprite, 0, 0);
-    cc.globalCompositeOperation = 'source-in';
-    const g = cc.createRadialGradient(c.width / 2, c.height / 2, 0, c.width / 2, c.height / 2, c.width / 2);
-    g.addColorStop(0, hsla(key, 60, 92, 1));
-    g.addColorStop(0.35, hsla(key, 85, 66, 1));
-    g.addColorStop(1, hsla(key, 85, 55, 1));
-    cc.fillStyle = g;
-    cc.fillRect(0, 0, c.width, c.height);
-    if (tintCache.size > 24) tintCache.clear();
-    tintCache.set(key, c);
-    return c;
-  }
-
-  function drawHorizon(sig, t) {
+  function horizonBase() {
     const origin = options.origin?.();
-    const baseY = origin ? clamp(origin.y - 64, height * 0.55, height - 40) : height - 120;
-    const layers = 3;
+    return origin ? clamp(origin.y - 74, height * 0.5, height - 48) : height - 124;
+  }
+
+  function drawHorizon(sig, now) {
+    const baseY = horizonBase();
+    const origin = options.origin?.();
+    const cx = origin?.x ?? width / 2;
+    if (sig.onBeat) {
+      ripples.push({ born: now, strength: sig.accent, x: cx });
+      if (ripples.length > 8) ripples.shift();
+    }
+    const life = 900;
+    ripples = ripples.filter((r) => now - r.born < life);
+    const P = beatPhase(sig);
+    const calm = sig.known ? 0 : breathe();
+    const a0 = 3 + sig.level * 7 + calm * 6;
+    const kickAmp = sig.kick * 44;
+    const snareAmp = sig.snare * 24;
+    const hatAmp = sig.hat * 5;
+    const speed = width * 1.25; // ripple travel, px per second
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (let k = 0; k < layers; k += 1) {
-      const amp = (6 + sig.energy * 26 + sig.beat * 34) * (1 - k * 0.22);
-      const freq = 2.2 + k * 1.3;
-      const speed = 0.0004 * (1 + k * 0.5) * (0.5 + sig.energy);
-      ctx.beginPath();
-      const step = 6;
-      for (let x = 0; x <= width + step; x += step) {
+    for (let k = 0; k < 3; k += 1) {
+      const scale = [1, 0.66, 0.42][k];
+      const dir = k % 2 ? -1 : 1;
+      const points = [];
+      for (let x = 0; x <= width + 4; x += 4) {
         const nx = x / width;
-        // Taper towards the edges so the line fades out softly.
-        const env = Math.pow(Math.sin(Math.PI * nx), 1.6);
-        const y = baseY
-          + Math.sin(nx * TAU * freq + t * speed * (k % 2 ? -1 : 1) + k) * amp * env
-          + (noise(nx * 8 + t * 0.0008, k + 31) - 0.5) * amp * 0.9 * env;
-        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        const env = Math.pow(Math.sin(Math.PI * clamp(nx, 0, 1)), 1.4);
+        // Wide hump for the kick, tighter waves for snare and hat.
+        const centre = Math.exp(-Math.pow((x - cx) / (width * 0.32), 2));
+        let y = Math.sin(nx * TAU * 1.5 + P * 0.55 * dir + k * 1.7) * (a0 + kickAmp * (0.35 + centre * 0.65))
+          + Math.sin(nx * TAU * 3.2 - P * 0.9 * dir + k) * (a0 * 0.4 + snareAmp)
+          + Math.sin(nx * TAU * 9 + P * 2.1 + k * 2) * hatAmp;
+        for (const r of ripples) {
+          const age = now - r.born;
+          const front = (age / 1000) * speed;
+          const d = Math.abs(x - r.x) - front;
+          y -= r.strength * 30 * Math.exp(-(d * d) / 5200) * Math.exp(-age / 420) * (k === 0 ? 1 : 0.55);
+        }
+        points.push([x, baseY + y * env * scale]);
       }
-      const grad = ctx.createLinearGradient(0, 0, width, 0);
-      const a = 0.16 + sig.energy * 0.34 + sig.beat * 0.3;
-      grad.addColorStop(0, hsla(palette[k], 80, 70, 0));
-      grad.addColorStop(0.5, hsla(palette[k], 80, 72, a * (1 - k * 0.25)));
-      grad.addColorStop(1, hsla(palette[(k + 1) % 3], 80, 70, 0));
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.4 + (k === 0 ? sig.beat * 2.2 : 0);
-      ctx.shadowColor = hsla(palette[k], 90, 65, 0.8);
-      ctx.shadowBlur = 12 + sig.beat * 18;
-      ctx.stroke();
+      const alpha = (0.38 + sig.level * 0.25 + sig.kick * 0.5 + calm * 0.08) * (1 - k * 0.24);
+      drawGlowLine(points, k, alpha, 1.3 + (k === 0 ? sig.kick * 1.8 : 0));
     }
-    // Reflection glow under the line.
-    ctx.shadowBlur = 0;
-    const glow = ctx.createLinearGradient(0, baseY, 0, height);
-    glow.addColorStop(0, hsla(palette[0], 70, 60, 0.05 + sig.energy * 0.08 + sig.beat * 0.08));
-    glow.addColorStop(1, hsla(palette[0], 70, 60, 0));
+    const glow = ctx.createLinearGradient(0, baseY - 20, 0, height);
+    glow.addColorStop(0, color(0, 0));
+    glow.addColorStop(0.12, color(0, 0.05 + sig.level * 0.05 + sig.kick * 0.14));
+    glow.addColorStop(1, color(1, 0));
     ctx.fillStyle = glow;
-    ctx.fillRect(0, baseY, width, height - baseY);
+    ctx.fillRect(0, baseY - 20, width, height - baseY + 20);
     ctx.restore();
   }
 
-  function setBreath(scale) {
-    const nodes = options.breathers?.() || [];
-    const value = scale ? String(1 + scale) : '';
-    nodes.forEach((node) => { if (node) node.style.scale = value; });
-    breathing = !!scale;
+  // Strings: thin lines that get plucked by the drums and ring out.
+  function drawStrings(sig, now) {
+    const count = 6;
+    const top = height * 0.5;
+    const gap = (height * 0.36) / (count - 1);
+    if (sig.onBeat) {
+      const strong = sig.inBar === 0 || sig.inBar === 2;
+      plucks.push({ s: count - 1, born: now, amp: 34 * sig.accent, n: 1, f: 5.2 });
+      if (strong) plucks.push({ s: count - 2, born: now, amp: 20, n: 2, f: 6.4 });
+      if (!strong) plucks.push({ s: 2, born: now, amp: 22, n: 3, f: 8.2 });
+    }
+    // Hats: a tiny flick on the top string on every off-beat.
+    if (sig.known && sig.frac > 0.5 && sig.frac < 0.5 + 0.06 && !plucks.some((p) => p.hat && now - p.born < 120)) {
+      plucks.push({ s: 0, born: now, amp: 6, n: 4, f: 11, hat: true });
+    }
+    plucks = plucks.filter((p) => now - p.born < 1500).slice(-24);
+    const calm = sig.known ? 0 : breathe();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (let s = 0; s < count; s += 1) {
+      const y0 = top + s * gap;
+      const mine = plucks.filter((p) => p.s === s);
+      let energy = 0;
+      const points = [];
+      for (let x = 0; x <= width + 6; x += 6) {
+        const nx = x / width;
+        let y = Math.sin(nx * Math.PI) * Math.sin(clock / 1400 + s) * (2 + calm * 5) * sig.level;
+        for (const p of mine) {
+          const age = (now - p.born) / 1000;
+          const damp = Math.exp(-age / (p.hat ? 0.18 : 0.55));
+          y += p.amp * sig.level * damp * Math.sin(Math.PI * p.n * nx) * Math.cos(TAU * p.f * age);
+          if (x === 0) energy += damp * (p.amp / 30);
+        }
+        points.push([x, y0 + y]);
+      }
+      const alpha = 0.16 + sig.level * 0.14 + Math.min(0.55, energy * 0.5);
+      drawGlowLine(points, s, alpha, 1 + Math.min(1.2, energy));
+    }
+    ctx.restore();
   }
+
+  // Spectrum: mirrored bars that rise from the bottom edge behind the dock.
+  function drawSpectrum(sig, dt) {
+    const half = clamp(Math.round(width / 44), 16, 36);
+    if (bars.length !== half) { bars = new Array(half).fill(0); peaks = new Array(half).fill(0); }
+    const maxH = height * 0.24;
+    const calm = sig.known ? 0 : breathe();
+    const P = sig.known ? sig.beatPos : clock / 900;
+    for (let b = 0; b < half; b += 1) {
+      const f = b / (half - 1);
+      const shape = 0.16 + 0.2 * (1 - f) + 0.05 * Math.sin(b * 1.7);
+      let target = sig.level * (shape * (0.86 + 0.14 * Math.sin(P * Math.PI + b * 0.9)) + calm * 0.12)
+        + sig.kick * Math.pow(1 - f, 1.8) * 0.95
+        + sig.snare * Math.exp(-Math.pow((f - 0.42) / 0.2, 2)) * 0.7
+        + sig.hat * Math.pow(f, 1.4) * 0.5;
+      target = clamp(target, 0, 1);
+      bars[b] = target > bars[b] ? target : Math.max(target, bars[b] - dt / 380);
+      peaks[b] = bars[b] > peaks[b] ? bars[b] : Math.max(bars[b], peaks[b] - dt / 1400);
+    }
+    const slot = width / (half * 2);
+    const barW = Math.max(3, slot * 0.46);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let side = -1; side <= 1; side += 2) {
+      for (let b = 0; b < half; b += 1) {
+        const x = width / 2 + side * (b + 0.5) * slot - barW / 2;
+        const h = Math.max(2, bars[b] * maxH);
+        const grad = ctx.createLinearGradient(0, height, 0, height - h);
+        grad.addColorStop(0, color(b / half > 0.5 ? 2 : 0, 0.0));
+        grad.addColorStop(0.25, color(0, 0.28 + bars[b] * 0.35));
+        grad.addColorStop(1, color(1, 0.5 + bars[b] * 0.4, 0.08));
+        ctx.fillStyle = grad;
+        roundRect(x, height - h, barW, h + barW, barW / 2);
+        ctx.fill();
+        const py = height - peaks[b] * maxH - 6;
+        ctx.fillStyle = color(2, 0.25 + peaks[b] * 0.5, 0.12);
+        roundRect(x, py, barW, 2.5, 1.25);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
+    ctx.rect(x, y, w, h);
+  }
+
+  // Ring: a circular waveform in the middle that turns a notch on every beat.
+  function drawRing(sig, now) {
+    const cx = width / 2;
+    const cy = height * 0.5;
+    const base = Math.min(width, height) * 0.17;
+    if (sig.onBeat) {
+      echoes.push({ born: now, strength: sig.accent });
+      if (echoes.length > 6) echoes.shift();
+    }
+    echoes = echoes.filter((e) => now - e.born < 1100);
+    const calm = sig.known ? 0 : breathe();
+    const R = base * (1 + sig.kick * 0.07 + calm * 0.02);
+    const rot = sig.known ? (sig.beatIndex + easeOut(sig.frac / 0.3)) * (TAU / 32) : clock / 9000;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineJoin = 'round';
+    for (const e of echoes) {
+      const p = (now - e.born) / 1100;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * (1 + easeOut(p) * 0.7), 0, TAU);
+      ctx.strokeStyle = color(1, e.strength * Math.pow(1 - p, 2) * 0.4);
+      ctx.lineWidth = 1 + (1 - p) * 3;
+      ctx.stroke();
+    }
+    for (let k = 0; k < 2; k += 1) {
+      const points = [];
+      const steps = 180;
+      for (let i = 0; i <= steps; i += 1) {
+        const th = (i / steps) * TAU;
+        const r = R * (1 - k * 0.06)
+          + Math.sin(th * 3 + rot * 3 + k) * (2 + sig.level * 4 + sig.kick * 22 + calm * 4)
+          + Math.sin(th * 5 - rot * 5) * (sig.snare * 14)
+          + Math.sin(th * 11 + rot * 7) * (sig.hat * 4);
+        points.push([cx + Math.cos(th) * r, cy + Math.sin(th) * r]);
+      }
+      const alpha = (0.42 + sig.level * 0.2 + sig.kick * 0.45) * (k ? 0.5 : 1);
+      ctx.beginPath();
+      points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      [[alpha * 0.14, 9], [alpha * 0.3, 3.5], [alpha, 1.3 + sig.kick * 1.4]].forEach(([a, w]) => {
+        ctx.strokeStyle = color(k, a, 0.04);
+        ctx.lineWidth = w;
+        ctx.stroke();
+      });
+    }
+    const inner = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    inner.addColorStop(0, color(2, 0));
+    inner.addColorStop(0.8, color(2, 0.03 + sig.kick * 0.06));
+    inner.addColorStop(1, color(0, 0));
+    ctx.fillStyle = inner;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Edge light: the screen edges glow – kick at the bottom, snare at the
+  // sides, hats along the top.
+  function drawEdge(sig) {
+    const calm = sig.known ? 0 : breathe();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const bottomH = 70 + sig.kick * 150 + calm * 30;
+    let g = ctx.createLinearGradient(0, height, 0, height - bottomH);
+    g.addColorStop(0, color(0, 0.14 + sig.level * 0.1 + sig.kick * 0.45));
+    g.addColorStop(1, color(0, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, height - bottomH, width, bottomH);
+    const sideW = 40 + sig.snare * 120 + calm * 16;
+    [[0, sideW], [width, width - sideW]].forEach(([x0, x1]) => {
+      g = ctx.createLinearGradient(x0, 0, x1, 0);
+      g.addColorStop(0, color(1, 0.08 + sig.level * 0.06 + sig.snare * 0.38));
+      g.addColorStop(1, color(1, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(Math.min(x0, x1), 0, sideW, height);
+    });
+    const topH = 30 + sig.hat * 40;
+    g = ctx.createLinearGradient(0, 0, 0, topH);
+    g.addColorStop(0, color(2, 0.05 + sig.hat * 0.16));
+    g.addColorStop(1, color(2, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, topH);
+    ctx.restore();
+  }
+
+  // --- loop ----------------------------------------------------------------
 
   function frame(now) {
     raf = 0;
     const dt = clamp(last ? now - last : 16, 0, 100);
     last = now;
-    clock += dt;
-    ensurePalette();
-    const sig = conductor.step(view, positionNow(now), dt, reduce);
-    options.onSignal?.(sig);
+    syncPalette(now);
+    if (colorMix < 1) colorMix = Math.min(1, colorMix + dt / 1400);
+    colors = currentColors();
+    const position = stepClock(dt, now);
+    const sig = conductor.step(view, position, dt, reduce);
+    options.onSignal?.({ beat: sig.kick, energy: sig.level });
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    if (mode === 'aurora') drawAurora(sig, clock);
-    else if (mode === 'pulse') drawPulse(sig, now);
-    else if (mode === 'embers') drawEmbers(sig, dt, clock);
-    else if (mode === 'horizon') drawHorizon(sig, clock);
+    if (mode === 'horizon') drawHorizon(sig, now);
+    else if (mode === 'strings') drawStrings(sig, now);
+    else if (mode === 'spectrum') drawSpectrum(sig, dt);
+    else if (mode === 'ring') drawRing(sig, now);
+    else if (mode === 'edge') drawEdge(sig);
+    canvas.style.opacity = String(clamp(sig.level * 1.4, 0, 1));
 
-    if (mode === 'pulse' && !reduce) setBreath(sig.beat * 0.012 + sig.energy * 0.004);
-    else if (breathing) setBreath(0);
-
-    canvas.style.opacity = String(clamp(sig.energy * 1.6, 0, 1));
-    const active = view?.playing;
-    idleFrames = !active && sig.energy < 0.01 ? idleFrames + 1 : 0;
+    idleFrames = !view?.playing && sig.level < 0.01 ? idleFrames + 1 : 0;
     if (idleFrames > 10 || mode === 'off' || document.hidden) {
       stop();
       return;
@@ -414,11 +495,10 @@ export function createMusicVisuals(options) {
 
   function start() {
     if (raf || mode === 'off' || document.hidden) return;
-    if (!view?.playing && conductor.energy() < 0.01) return;
+    if (!view?.playing && conductor.level() < 0.01) return;
     if (!width) resize();
     last = 0;
     idleFrames = 0;
-    canvas.hidden = false;
     raf = requestAnimationFrame(frame);
   }
 
@@ -428,15 +508,16 @@ export function createMusicVisuals(options) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     canvas.style.opacity = '0';
-    if (breathing) setBreath(0);
     if (!view?.playing) {
       conductor.reset();
       options.onSignal?.({ beat: 0, energy: 0 });
     }
-    rings = [];
+    ripples = [];
+    plucks = [];
+    echoes = [];
   }
 
-  const onResize = () => { resize(); };
+  const onResize = () => resize();
   const onVisibility = () => { if (document.hidden) stop(); else start(); };
   window.addEventListener('resize', onResize);
   document.addEventListener('visibilitychange', onVisibility);
@@ -444,14 +525,18 @@ export function createMusicVisuals(options) {
 
   return {
     update(nextView) {
+      const trackChanged = (nextView?.trackKey || nextView?.key) !== (view?.trackKey || view?.key);
       view = nextView;
-      viewAt = performance.now();
+      reported = Number(view?.position) || 0;
+      reportedAt = performance.now();
+      if (trackChanged) clockReady = false;
       if (view?.playing) start();
     },
     setMode(next) {
-      mode = VISUAL_MODES.includes(next) ? next : 'aurora';
-      embers = [];
-      rings = [];
+      mode = VISUAL_MODES.includes(next) ? next : 'horizon';
+      ripples = [];
+      plucks = [];
+      echoes = [];
       if (mode === 'off') stop(); else start();
     },
     setReducedMotion(value) { reduce = !!value; },

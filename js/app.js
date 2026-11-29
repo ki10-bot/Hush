@@ -81,8 +81,8 @@ const DEFAULT_SETTINGS = {
   wallpaperIndexByTheme: {},
   widgetsEnabled: true,
   playerEnabled: true,
-  playerVisuals: 'aurora',
-  settingsVersion: 13
+  playerVisuals: 'horizon',
+  settingsVersion: 14
 };
 
 const FONT_STACKS = {
@@ -353,7 +353,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.1.3';
+const APP_VERSION = '2.2.0';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -1129,8 +1129,8 @@ function sanitizeSettings(raw = {}) {
     wallpaperPackActive: raw.wallpaperPackActive === true && wallpaperPackCount > 0,
     widgetsEnabled: raw.widgetsEnabled !== false,
     playerEnabled: raw.playerEnabled !== false,
-    playerVisuals: VISUAL_MODES.includes(raw.playerVisuals) ? raw.playerVisuals : 'aurora',
-    settingsVersion: 13
+    playerVisuals: VISUAL_MODES.includes(raw.playerVisuals) ? raw.playerVisuals : 'horizon',
+    settingsVersion: 14
   };
 }
 
@@ -1681,7 +1681,8 @@ function makeShortcut(item, scope, slot = null, position = null) {
     : {
         kind: 'bookmark',
         title: item.title || siteName(item.url),
-        url: storedItemUrl(item.url),
+        // Pins from the web dock keep exactly the page they were made on.
+        url: item.exactUrl ? safeUrl(item.url) : storedItemUrl(item.url),
         ...(item.bookmarkId ? { bookmarkId: String(item.bookmarkId) } : {})
       };
 
@@ -2034,10 +2035,11 @@ function resetDockMagnification() {
 
 const player = { client: null, panel: null, visuals: null, view: null };
 const PLAYER_EFFECTS = Object.freeze([
-  { id: 'aurora', label: 'Polarlicht' },
-  { id: 'pulse', label: 'Puls' },
-  { id: 'embers', label: 'Glühwürmchen' },
   { id: 'horizon', label: 'Horizont' },
+  { id: 'strings', label: 'Saiten' },
+  { id: 'spectrum', label: 'Spektrum' },
+  { id: 'ring', label: 'Ring' },
+  { id: 'edge', label: 'Lichtkante' },
   { id: 'off', label: 'Aus' }
 ]);
 
@@ -2082,7 +2084,6 @@ function setupPlayer() {
         if (!rect || !rect.width) return null;
         return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
       },
-      breathers: () => [refs.wallpaper, $('#wallpaperNext'), $('#wallpaperVideo')],
       onSignal(signal) {
         const button = playerDockButton();
         if (button) {
@@ -2116,6 +2117,7 @@ function setupPlayer() {
       player.view = view;
       syncPlayerDockItem();
       player.visuals?.update(view);
+      syncPlayerSettingsUI();
     }
   });
   player.client.ready.then(() => {
@@ -2165,6 +2167,7 @@ function onPlayerEnabledChange() {
 function syncPlayerSettingsUI() {
   if (refs.setPlayerEnabled) refs.setPlayerEnabled.checked = state.settings.playerEnabled;
   if (refs.setPlayerVisuals) refs.setPlayerVisuals.value = state.settings.playerVisuals;
+  if (refs.setPlayerAutoTempo && player.view) refs.setPlayerAutoTempo.checked = player.view.autoTempo !== false;
 }
 
 // Opens an app when Hush is reached with #app=<name> (used by the web dock).
@@ -2178,6 +2181,67 @@ function openAppFromHash() {
   else if (app === 'settings') toggleSettings(true);
   else if (app === 'widgets') openWidgetsSettings();
   else if (app === 'spaces') openSpacesSettings();
+}
+
+// ---------------------------------------------------------------------------
+// Pins requested from the web dock. Requests are queued by the service
+// worker; the first Hush tab to get the lock applies them.
+
+const PIN_QUEUE_KEY = 'hush-pin-requests';
+let pinQueueBusy = false;
+
+async function takePinRequests() {
+  const local = globalThis.chrome?.storage?.local;
+  if (!IS_EXTENSION || !local) return [];
+  const stored = await local.get(PIN_QUEUE_KEY);
+  const queue = Array.isArray(stored[PIN_QUEUE_KEY]) ? stored[PIN_QUEUE_KEY] : [];
+  if (!queue.length) return [];
+  const newest = Math.max(...queue.map((entry) => Number(entry?.at) || 0));
+  // Requests that arrived while we were reading stay in the queue.
+  const again = await local.get(PIN_QUEUE_KEY);
+  const rest = (Array.isArray(again[PIN_QUEUE_KEY]) ? again[PIN_QUEUE_KEY] : []).filter((entry) => (Number(entry?.at) || 0) > newest);
+  if (rest.length) await local.set({ [PIN_QUEUE_KEY]: rest });
+  else await local.remove(PIN_QUEUE_KEY);
+  return queue;
+}
+
+async function applyPinRequests() {
+  if (pinQueueBusy) return;
+  pinQueueBusy = true;
+  try {
+    const run = async () => {
+      const queue = await takePinRequests();
+      let changed = false;
+      queue.forEach((entry) => {
+        const url = safeUrl(entry?.url);
+        if (!url) return;
+        const item = { kind: 'link', url, exactUrl: true, title: safeTitle(entry.title, hostOf(url) || url) };
+        if (entry.op === 'unpin') {
+          state.pinned.filter((pin) => sameItem(pin, item)).forEach((pin) => unpin(pin.id));
+          changed = true;
+        } else if (pinToDock(item)) {
+          changed = true;
+        }
+      });
+      // Re-publish even when nothing changed, to replace the optimistic copy.
+      if (queue.length && !changed) scheduleWebDockPublish();
+    };
+    if (navigator.locks?.request) await navigator.locks.request('hush-pin-queue', run);
+    else await run();
+  } catch (error) {
+    console.warn('Hush: Anheften von der Website fehlgeschlagen.', error);
+  } finally {
+    pinQueueBusy = false;
+  }
+}
+
+function bindPinRequests() {
+  const chromeApi = globalThis.chrome;
+  if (!IS_EXTENSION || !chromeApi?.storage?.onChanged) return;
+  chromeApi.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[PIN_QUEUE_KEY]?.newValue?.length) applyPinRequests();
+  });
+  applyPinRequests();
 }
 
 // ---------------------------------------------------------------------------
@@ -2242,6 +2306,10 @@ async function syncWebDockSettingsUI() {
   if (!refs.setWebDock) return;
   const prefs = await readWebDockPrefs();
   refs.setWebDock.checked = !prefs.disabled;
+  if (refs.setWebDockAutoHide) {
+    refs.setWebDockAutoHide.checked = prefs.autoHide;
+    refs.setWebDockAutoHide.disabled = prefs.disabled;
+  }
   const list = refs.webDockBlocked;
   if (!list) return;
   list.innerHTML = '';
@@ -2272,51 +2340,123 @@ async function syncWebDockSettingsUI() {
 function bindPlayerSettings() {
   refs.setPlayerEnabled?.addEventListener('change', (event) => updateSettings({ playerEnabled: event.target.checked }));
   refs.setPlayerVisuals?.addEventListener('change', (event) => updateSettings({ playerVisuals: event.target.value }));
+  refs.setPlayerAutoTempo?.addEventListener('change', (event) => player.client?.send('autotempo', { value: event.target.checked }));
   refs.setWebDock?.addEventListener('change', async (event) => {
     const current = await readWebDockPrefs();
     await writeWebDockPrefs({ ...current, disabled: !event.target.checked });
+  });
+  refs.setWebDockAutoHide?.addEventListener('change', async (event) => {
+    const current = await readWebDockPrefs();
+    await writeWebDockPrefs({ ...current, autoHide: event.target.checked });
   });
   onWebDockPrefsChange(() => syncWebDockSettingsUI());
   document.addEventListener('hush:localechange', () => syncWebDockSettingsUI());
   syncWebDockSettingsUI();
 }
 
-function beginLaunchOverlay() {
+// ---------------------------------------------------------------------------
+// Opening a site from Hush
+//
+// The page fades into a frosted veil, the site's icon glides from where you
+// clicked to the centre, and its name appears with a quiet shimmer line. The
+// intro takes 240 ms and Hush only navigates once it has finished, so the
+// animation can never be cut off half-way; after that the picture is complete
+// and simply rests (the shimmer loops) until the new page replaces Hush.
+// Nothing in the resting state depends on loading progress.
+
+const LAUNCH_INTRO_MS = 240;
+const LAUNCH_OUT_MS = 220;
+const LAUNCH_GIVE_UP_MS = 9000;
+let launchSource = null;
+let launchHoldTimer = 0;
+
+function rememberLaunchSource(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  const node = target?.closest('.dock-item, .desktop-icon, .file-item, .spotlight-result');
+  if (!node) return;
+  const icon = node.querySelector('.dock-item__icon, .desktop-icon__icon, .file-item__icon, .spotlight-result__icon') || node;
+  launchSource = { rect: icon.getBoundingClientRect(), at: performance.now() };
+}
+
+function launchReducedMotion() {
+  return !state.settings.animations || prefersReducedMotion();
+}
+
+function resetLaunchInstantly() {
   const overlay = refs.launchOverlay;
-  const token = ++launchSequence;
+  if (!overlay) return;
+  launchSequence += 1;
   clearTimeout(launchCloseTimer);
-  if (!overlay) return null;
-  overlay.classList.remove('is-closing');
-  overlay.classList.add('is-open');
+  clearTimeout(launchHoldTimer);
+  overlay.classList.add('is-instant');
+  overlay.classList.remove('is-open', 'is-closing');
+  overlay.setAttribute('aria-hidden', 'true');
+  void overlay.offsetWidth;
+  overlay.classList.remove('is-instant');
+}
+
+function beginLaunch(item, url) {
+  const overlay = refs.launchOverlay;
+  if (!overlay || !refs.launchIcon) return null;
+  resetLaunchInstantly();
+  const token = launchSequence;
+  const reduce = launchReducedMotion();
+  overlay.classList.toggle('is-reduced', reduce);
+  refs.launchIcon.replaceChildren(itemIcon(withFavicon({ ...item, url }), 52));
+  const host = hostOf(url);
+  refs.launchTitle.textContent = safeTitle(item.title, host || url);
+  refs.launchHost.textContent = host && host !== refs.launchTitle.textContent ? host : '';
   overlay.setAttribute('aria-hidden', 'false');
+  overlay.classList.add('is-open');
+
+  const source = launchSource && performance.now() - launchSource.at < 1500 ? launchSource.rect : null;
+  launchSource = null;
+  if (!reduce && refs.launchIcon.animate) {
+    const end = refs.launchIcon.getBoundingClientRect();
+    let from = 'translate(0px, 10px) scale(.86)';
+    if (source && source.width > 0 && end.width > 0) {
+      const dx = source.left + source.width / 2 - (end.left + end.width / 2);
+      const dy = source.top + source.height / 2 - (end.top + end.height / 2);
+      from = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${(source.width / end.width).toFixed(3)})`;
+    }
+    refs.launchIcon.animate(
+      [{ transform: from, opacity: 0.75 }, { transform: 'none', opacity: 1 }],
+      { duration: LAUNCH_INTRO_MS + 40, easing: 'cubic-bezier(.2, .85, .25, 1)', fill: 'backwards' }
+    );
+  }
+
   let done = false;
-  let fallback = 0;
   const finish = () => {
     if (done || token !== launchSequence) return;
     done = true;
-    clearTimeout(fallback);
+    clearTimeout(launchHoldTimer);
     overlay.classList.add('is-closing');
     overlay.classList.remove('is-open');
-    overlay.setAttribute('aria-hidden', 'true');
     clearTimeout(launchCloseTimer);
     launchCloseTimer = setTimeout(() => {
-      if (token === launchSequence) overlay.classList.remove('is-closing');
-    }, 430);
+      if (token !== launchSequence) return;
+      overlay.classList.remove('is-closing');
+      overlay.setAttribute('aria-hidden', 'true');
+    }, LAUNCH_OUT_MS + 20);
   };
-  fallback = setTimeout(finish, 3200);
-  return { finish };
+  return {
+    ready: new Promise((resolve) => setTimeout(resolve, reduce ? 90 : LAUNCH_INTRO_MS)),
+    finish,
+    // Navigation was sent; if Hush is still here much later (a download, a
+    // blocked page), let the overlay go.
+    hold() {
+      clearTimeout(launchHoldTimer);
+      launchHoldTimer = setTimeout(finish, LAUNCH_GIVE_UP_MS);
+    }
+  };
 }
 
-function scheduleLaunchFinish(launch, result, url) {
-  if (!launch) return;
-  const minimum = new Promise((resolve) => setTimeout(resolve, 420));
-  const loaded = api.waitForTabComplete
-    ? api.waitForTabComplete(result?.tabId, url, 1800).catch(() => false)
-    : Promise.resolve(false);
-  const cap = new Promise((resolve) => setTimeout(resolve, 2200));
-  Promise.race([Promise.all([minimum, loaded]), cap])
-    .then(() => launch.finish())
-    .catch(() => launch.finish());
+function bindLaunchOverlay() {
+  document.addEventListener('pointerdown', rememberLaunchSource, true);
+  // Coming back with the Back button restores Hush from the page cache with
+  // the overlay still on screen – clear it before the first frame.
+  window.addEventListener('pageshow', (event) => { if (event.persisted) resetLaunchInstantly(); });
+  window.addEventListener('pagehide', () => clearTimeout(launchHoldTimer));
 }
 
 async function openItem(item, options = {}) {
@@ -2339,23 +2479,25 @@ async function openItem(item, options = {}) {
     return;
   }
 
-  const showLaunch = !options.background && !(options.newTab && options.active === false);
-  const launch = showLaunch ? beginLaunchOverlay() : null;
-
   if (!options.newTab && !options.background) {
     const tab = findTabForUrl(url);
     if (tab) {
       const activated = await api.activateTab(tab.id, tab.windowId);
-      if (activated) {
-        scheduleLaunchFinish(launch, { tabId: tab.id }, url);
-        return;
-      }
+      if (activated) return;
     }
   }
 
+  // Only a navigation of this very tab gets the transition; new or existing
+  // tabs leave Hush untouched behind them.
+  const sameTab = !options.newTab && !options.background && options.navigateCurrent !== false;
+  const launch = sameTab ? beginLaunch(item, url) : null;
   try {
+    if (launch) await launch.ready;
     const result = await api.open(url, options);
-    scheduleLaunchFinish(launch, result, url);
+    if (launch) {
+      if (result?.demo) setTimeout(launch.finish, 900);
+      else launch.hold();
+    }
   } catch (error) {
     launch?.finish();
   }
@@ -4751,7 +4893,7 @@ function findSpace(id) {
 
 function sanitizeSpaces(raw, activeId, fallback = {}) {
   const fallbackSettings = sanitizeSettings(fallback.settings || {});
-  fallbackSettings.settingsVersion = 13;
+  fallbackSettings.settingsVersion = 14;
   const fallbackDesktop = sanitizeShortcuts(fallback.desktop, 'desktop') || [];
   const fallbackPinned = sanitizeShortcuts(fallback.pinned, 'pinned') || [];
   const fallbackWidgets = sanitizeWidgets(fallback.widgets) || [];
@@ -4796,7 +4938,7 @@ function captureActiveSpace() {
   const space = activeSpace();
   if (!space) return;
   space.settings = clone(state.settings);
-  space.settings.settingsVersion = 13;
+  space.settings.settingsVersion = 14;
   space.desktop = clone(state.desktop);
   space.pinned = clone(state.pinned);
   space.widgets = clone(state.widgets);
@@ -5236,6 +5378,11 @@ function cacheRefs() {
     setPlayerEnabled: $('#setPlayerEnabled'),
     setPlayerVisuals: $('#setPlayerVisuals'),
     setWebDock: $('#setWebDock'),
+    setWebDockAutoHide: $('#setWebDockAutoHide'),
+    setPlayerAutoTempo: $('#setPlayerAutoTempo'),
+    launchIcon: $('#launchIcon'),
+    launchTitle: $('#launchTitle'),
+    launchHost: $('#launchHost'),
     webDockBlocked: $('#webDockBlocked'),
     setMagnify: $('#setMagnify'),
     setParallax: $('#setParallax'),
@@ -5300,10 +5447,7 @@ function cacheRefs() {
     setSearchShortcut: $('#setSearchShortcut'),
     setSearchShortcutHint: $('#setSearchShortcutHint'),
     launchOverlay: $('#launchOverlay'),
-    launchHShape: $('#launchHShape'),
-    launchHClip: $('#launchHClip'),
-    launchLoader: $('.launch-loader'),
-    launchMorph: $('.launch-overlay__morph')
+    launchCard: $('.launch-overlay__card')
   });
 }
 
@@ -5753,6 +5897,8 @@ async function init() {
   renderDesktop(true);
   bindEvents();
   bindPlayerSettings();
+  bindLaunchOverlay();
+  bindPinRequests();
   renderWidgets();
   openAppFromHash();
   window.addEventListener('hashchange', openAppFromHash);

@@ -238,12 +238,17 @@
           <div class="settings-line">
             <div class="settings-line__text"><strong>Visuelle Effekte</strong><small>Bewegen sich im Takt der Musik</small></div>
             <select id="setPlayerVisuals" class="settings-select" aria-label="Visuelle Effekte">
-              <option value="aurora">Polarlicht</option>
-              <option value="pulse">Puls</option>
-              <option value="embers">Glühwürmchen</option>
               <option value="horizon">Horizont</option>
+              <option value="strings">Saiten</option>
+              <option value="spectrum">Spektrum</option>
+              <option value="ring">Ring</option>
+              <option value="edge">Lichtkante</option>
               <option value="off">Aus</option>
             </select>
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Tempo automatisch erkennen</strong><small>Fragt Titel und Interpret bei Deezer nach dem BPM, damit die Effekte im Takt sind</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setPlayerAutoTempo" checked><span></span></label>
           </div>
         </section>
 
@@ -252,6 +257,10 @@
           <div class="settings-line">
             <div class="settings-line__text"><strong>Auf allen Websites zeigen</strong><small>Das Dock erscheint unten auf jeder Seite</small></div>
             <label class="settings-switch"><input type="checkbox" id="setWebDock" checked><span></span></label>
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Automatisch ausblenden</strong><small>Erscheint erst am unteren Rand und lernt, wenn du darunter klicken willst</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setWebDockAutoHide" checked><span></span></label>
           </div>
           <div class="settings-line settings-line--stack">
             <div class="settings-line__text"><strong>Ausgeblendete Websites</strong><small>Hier wieder einblenden</small></div>
@@ -377,18 +386,13 @@
     </div>
 
     <div class="launch-overlay" id="launchOverlay" aria-hidden="true">
-      <div class="launch-overlay__morph" aria-hidden="true"></div>
-      <div class="launch-loader" aria-hidden="true">
-        <svg class="launch-loader__h" viewBox="0 0 120 120">
-          <defs>
-            <path id="launchHShape" d="M18 10 H42 V48 H78 V10 H102 V110 H78 V72 H42 V110 H18 Z"/>
-            <clipPath id="launchHClip"><use href="#launchHShape"/></clipPath>
-          </defs>
-          <use href="#launchHShape" class="launch-loader__outline"/>
-          <g clip-path="url(#launchHClip)">
-            <path class="launch-loader__liquid" d="M-120 0 H0 C14 18 -14 38 0 60 C14 82 -14 102 0 120 H-120 Z"/>
-          </g>
-        </svg>
+      <div class="launch-overlay__veil"></div>
+      <div class="launch-overlay__card" role="status" aria-live="polite">
+        <div class="launch-overlay__halo"></div>
+        <div class="launch-overlay__icon" id="launchIcon"></div>
+        <div class="launch-overlay__title" id="launchTitle"></div>
+        <div class="launch-overlay__host" id="launchHost"></div>
+        <div class="launch-overlay__shimmer"><i></i></div>
       </div>
     </div>
 

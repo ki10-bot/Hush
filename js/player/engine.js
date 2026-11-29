@@ -36,7 +36,7 @@ export function createPlayerHost(container, emit, options = {}) {
   function blankState() {
     return {
       url: '', source: '', label: '', kind: '', key: '',
-      status: 'idle', position: 0, duration: 0, title: '', artist: '',
+      status: 'idle', position: 0, duration: 0, title: '', artist: '', trackId: '',
       index: -1, count: 0, caps: { volume: false, seek: false, skip: false, loop: false },
       error: '', preview: false, volume: 70, loop: false
     };
@@ -48,6 +48,7 @@ export function createPlayerHost(container, emit, options = {}) {
     const important = force
       || before.status !== state.status
       || before.title !== state.title
+      || before.trackId !== state.trackId
       || before.artist !== state.artist
       || before.error !== state.error
       || before.index !== state.index
@@ -227,6 +228,7 @@ function youtubeEngine(ctx) {
     if (data) {
       if (text(data.title)) patch.title = text(data.title);
       if (text(data.author)) patch.artist = text(data.author);
+      if (typeof data.video_id === 'string' && /^[\w-]{6,20}$/.test(data.video_id)) patch.trackId = data.video_id;
     }
     if (Array.isArray(info.playlist)) patch.count = info.playlist.length;
     if (typeof info.playlistIndex === 'number') patch.index = info.playlistIndex;
@@ -323,6 +325,7 @@ function soundcloudEngine(ctx) {
       if (text(value.title)) patch.title = text(value.title);
       if (text(user.username)) patch.artist = text(user.username);
       if (finite(value.duration) && value.duration > 0) patch.duration = Math.round(value.duration);
+      if (finite(value.id)) patch.trackId = String(value.id);
       ctx.update(patch);
       return;
     }

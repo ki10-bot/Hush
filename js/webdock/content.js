@@ -2,10 +2,11 @@
 //
 // It renders the snapshot Hush publishes (same items, same look) inside a
 // closed shadow root, styled by Hush's own stylesheet. The only addition is the
-// small gear at the top-right corner with the options for hiding the dock.
+// small gear at the top-right corner with the options for hiding the dock, and
+// a pin button that puts the current page into the dock.
 // Icons arrive as data URLs, so the page never sees which sites are in the dock.
 
-import { itemIcon, iconEl } from '../icons.js';
+import { itemIcon, iconEl, builtinIcon } from '../icons.js';
 import { t, useLanguage } from '../i18n.js';
 import { createPlayerClient, playerView } from '../player/client.js';
 import { createPlayerPanel } from '../player/panel.js';
@@ -78,6 +79,13 @@ const OWN_CSS = `
 .dock-wrap:hover .webdock-gear, .webdock-gear:focus-visible, .webdock-gear[aria-expanded="true"] { opacity: 1; transform: scale(1); }
 .webdock-gear:hover { color: #fff; }
 .hush-root.theme-light .webdock-gear { background: rgba(245, 245, 248, .96); color: #16161c; border-color: rgba(0, 0, 0, .14); }
+.hush-root .dock-item.webdock-pin .builtin-icon { opacity: .78; transition: opacity .18s, transform .2s var(--spring, ease); }
+.hush-root .dock-item.webdock-pin:hover .builtin-icon { opacity: 1; }
+.hush-root .dock-item.webdock-pin .builtin-icon .glyph svg { transition: transform .25s var(--spring, ease); }
+.hush-root .dock-item.webdock-pin.is-active .builtin-icon { opacity: 1; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .55), 0 6px 18px rgba(0, 0, 0, .3); }
+.hush-root .dock-item.webdock-pin.is-active .builtin-icon .glyph svg { transform: rotate(-28deg); }
+.hush-root .dock-item.webdock-pin.is-active .builtin-icon .glyph svg path:first-child { fill: currentColor; }
+.hush-root .dock-item.webdock-pin.is-busy { pointer-events: none; }
 .context-menu.webdock-menu { position: fixed; min-width: 260px; }
 .context-menu.webdock-menu .context-item__hint { display: block; font-size: 10px; opacity: .55; margin-top: 2px; white-space: normal; }
 .context-menu.webdock-menu .context-item { align-items: flex-start; height: auto; padding-top: 7px; padding-bottom: 7px; }
@@ -151,7 +159,8 @@ function applyLook() {
   Object.entries(snapshot.vars || {}).forEach(([name, value]) => {
     if (/^--[a-z0-9-]+$/i.test(name) && !/url\(/i.test(String(value))) root.style.setProperty(name, String(value));
   });
-  root.classList.toggle('dock-autohide', !!snapshot.autoHide);
+  root.classList.toggle('dock-autohide', autoHideOn());
+  root.classList.toggle('dock-visible', dockVisible);
   root.classList.toggle('is-fullscreen', !!document.fullscreenElement);
 }
 
@@ -223,10 +232,78 @@ function render() {
       refs.dock.append(button);
     });
   });
+  appendPinButton(size, groups.length > 0);
   refs.gear.title = t('Dock-Optionen');
   refs.gear.setAttribute('aria-label', t('Dock-Optionen'));
   syncPlayerButton();
   syncVisibility();
+}
+
+// --- Pin the current page ----------------------------------------------------
+
+function pageUrl(raw) {
+  try {
+    const url = new URL(raw);
+    if (!/^https?:$/.test(url.protocol)) return '';
+    url.hash = '';
+    let text = url.href;
+    if (url.pathname !== '/' && text.endsWith('/') && !url.search) text = text.slice(0, -1);
+    else if (url.pathname === '/' && !url.search) text = `${url.origin}/`;
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+function pinnedHere() {
+  const here = pageUrl(location.href);
+  return (snapshot.groups || []).some((group) => group.some((item) => item.source === 'dock-pinned' && item.url && pageUrl(item.url) === here));
+}
+
+let pinBusy = false;
+function appendPinButton(size, separate) {
+  if (!pageUrl(location.href)) return;
+  if (separate) {
+    const sep = document.createElement('div');
+    sep.className = 'dock-separator';
+    refs.dock.append(sep);
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'dock-item webdock-pin';
+  const iconWrap = document.createElement('span');
+  iconWrap.className = 'dock-item__icon';
+  iconWrap.append(builtinIcon('pin', size));
+  button.append(iconWrap);
+  refs.dock.append(button);
+  refs.pin = button;
+  syncPinButton();
+}
+
+function syncPinButton() {
+  const button = refs.pin;
+  if (!button) return;
+  const pinned = pinnedHere();
+  button.classList.toggle('is-active', pinned);
+  button.classList.toggle('is-busy', pinBusy);
+  button.setAttribute('aria-pressed', String(pinned));
+  const label = pinned ? t('Diese Seite vom Dock lösen') : t('Diese Seite im Dock anheften');
+  button.dataset.tooltip = label;
+  button.setAttribute('aria-label', label);
+}
+
+async function togglePin() {
+  if (pinBusy) return;
+  const url = pageUrl(location.href);
+  if (!url) return;
+  pinBusy = true;
+  syncPinButton();
+  const type = pinnedHere() ? 'hush:unpin-url' : 'hush:pin-url';
+  const title = String(document.title || '').replace(/\s+/g, ' ').trim().slice(0, 80) || HOST;
+  await send({ type, url, title });
+  pinBusy = false;
+  // The service worker updates the snapshot right away; render() follows.
+  syncPinButton();
 }
 
 function hostKey(url) {
@@ -258,32 +335,136 @@ function syncVisibility() {
   if (!mounted) mount();
 }
 
+// On websites the dock hides 25 % faster than on the Hush start screen
+// (320 ms there), because it covers the page.
+export const WEB_HIDE_DELAY = 240;
+const REVEAL_EDGE = 64;
+const KEEP_MARGIN = 48;
+
+// Accidental reveals: when the dock pops up and the pointer leaves again
+// quickly without touching it – or the user clicks the page right below it –
+// they were aiming at the page. Each such slip makes the reveal stricter
+// (smaller edge, longer dwell), so the element underneath stays clickable.
+// Using the dock on purpose, or a quiet while, relaxes it again.
+export const REVEAL_LEVELS = Object.freeze([
+  { edge: REVEAL_EDGE, dwell: 0 },
+  { edge: 22, dwell: 380 },
+  { edge: 8, dwell: 850 }
+]);
+const QUICK_LEAVE_MS = 650;
+const PAGE_CLICK_WINDOW_MS = 1200;
+const RELAX_MS = 25000;
+
+export function createRevealGuard(now = () => performance.now()) {
+  let level = 0;
+  let lastSlip = 0;
+  let shownAt = 0;
+  let touched = false;
+  let hiddenAt = -Infinity;
+  let slipCounted = false;
+
+  function relax() {
+    if (level > 0 && now() - lastSlip > RELAX_MS) {
+      level -= 1;
+      lastSlip = now();
+    }
+  }
+  function slip() {
+    if (slipCounted) return;
+    slipCounted = true;
+    level = Math.min(REVEAL_LEVELS.length - 1, level + 1);
+    lastSlip = now();
+  }
+  return {
+    get level() { relax(); return level; },
+    rule() { relax(); return REVEAL_LEVELS[level]; },
+    shown() { shownAt = now(); touched = false; slipCounted = false; },
+    touched() { touched = true; },
+    used() { level = 0; touched = true; },
+    hidden() {
+      hiddenAt = now();
+      if (!touched && hiddenAt - shownAt < QUICK_LEAVE_MS) slip();
+    },
+    pageClick(dockShown) {
+      // A click on the page while the dock is up, or right after it went
+      // away, means the dock was in the way.
+      if ((dockShown && !touched) || now() - hiddenAt < PAGE_CLICK_WINDOW_MS) slip();
+    },
+    reset() { level = 0; lastSlip = 0; }
+  };
+}
+
+const guard = createRevealGuard();
 let dockVisible = false;
 let hideTimer = 0;
+let dwellTimer = 0;
+let lastPointer = { x: 0, y: 0 };
+
+function autoHideOn() {
+  return prefs.autoHide !== false;
+}
+
 function setDockVisible(visible) {
   if (!refs.root) return;
   clearTimeout(hideTimer);
   if (visible) {
+    clearTimeout(dwellTimer);
+    dwellTimer = 0;
+    if (!dockVisible) guard.shown();
     dockVisible = true;
     refs.root.classList.add('dock-visible');
     return;
   }
+  if (!dockVisible) return;
   hideTimer = setTimeout(() => {
     dockVisible = false;
     refs.root?.classList.remove('dock-visible');
-  }, 320);
+    hideTip();
+    resetMagnify();
+    guard.hidden();
+  }, WEB_HIDE_DELAY);
+}
+
+function nearEdge(y, edge) {
+  return y >= window.innerHeight - edge;
 }
 
 function onPointerMove(event) {
-  if (!refs.root || !snapshot.autoHide) return;
+  if (!refs.root || !autoHideOn()) return;
+  lastPointer = { x: event.clientX, y: event.clientY };
   if (panel?.isOpen() || refs.menu?.classList.contains('is-open')) { setDockVisible(true); return; }
-  const near = event.clientY >= window.innerHeight - 64;
-  let over = false;
   if (dockVisible) {
     const rect = refs.wrap.getBoundingClientRect();
-    over = event.clientX >= rect.left - 48 && event.clientX <= rect.right + 48 && event.clientY >= rect.top - 48;
+    const over = event.clientX >= rect.left - KEEP_MARGIN && event.clientX <= rect.right + KEEP_MARGIN
+      && event.clientY >= rect.top - KEEP_MARGIN;
+    if (over && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top) guard.touched();
+    setDockVisible(over || nearEdge(event.clientY, REVEAL_EDGE));
+    return;
   }
-  setDockVisible(near || over);
+  const rule = guard.rule();
+  if (!nearEdge(event.clientY, rule.edge)) {
+    clearTimeout(dwellTimer);
+    dwellTimer = 0;
+    return;
+  }
+  if (!rule.dwell) { setDockVisible(true); return; }
+  // Stricter mode: the pointer has to rest at the very edge for a moment.
+  if (!dwellTimer) {
+    dwellTimer = setTimeout(() => {
+      dwellTimer = 0;
+      if (nearEdge(lastPointer.y, guard.rule().edge)) setDockVisible(true);
+    }, rule.dwell);
+  }
+}
+
+function onPageLeave() {
+  clearTimeout(dwellTimer);
+  dwellTimer = 0;
+  if (autoHideOn() && dockVisible && !panel?.isOpen() && !refs.menu?.classList.contains('is-open')) {
+    // Leaving the window across the edge is not a slip.
+    guard.touched();
+    setDockVisible(false);
+  }
 }
 
 // --- Interaction -----------------------------------------------------------
@@ -319,10 +500,12 @@ function send(message) {
 }
 
 function activate(button, event) {
-  const item = button._item;
-  if (!item) return;
+  guard.used();
   hideTip();
   bounce(button);
+  if (button.classList.contains('webdock-pin')) { togglePin(); return; }
+  const item = button._item;
+  if (!item) return;
   if (item.app === 'player') { togglePlayer(); return; }
   if (item.app) { send({ type: 'hush:open-app', app: item.app }); return; }
   if (item.kind === 'folder') { send({ type: 'hush:open-app', app: 'finder' }); return; }
@@ -442,7 +625,9 @@ function bindDock() {
   });
   refs.dock.addEventListener('pointermove', (event) => magnify(event.clientX));
   refs.dock.addEventListener('pointerleave', resetMagnify);
+  refs.wrap.addEventListener('pointerdown', () => guard.touched());
   refs.gear.addEventListener('click', (event) => {
+    guard.used();
     event.stopPropagation();
     hideTip();
     if (refs.menu.classList.contains('is-open')) closeMenu();
@@ -518,6 +703,7 @@ async function start() {
     if (changes[WEB_DOCK_PREFS_KEY]) {
       prefs = sanitizeWebDockPrefs(changes[WEB_DOCK_PREFS_KEY].newValue);
       syncVisibility();
+      if (refs.root) applyLook();
     }
     if (changes[WEB_DOCK_SNAPSHOT_KEY]?.newValue?.groups) {
       snapshot = changes[WEB_DOCK_SNAPSHOT_KEY].newValue;
@@ -532,11 +718,14 @@ async function start() {
   document.addEventListener('fullscreenchange', () => refs.root?.classList.toggle('is-fullscreen', !!document.fullscreenElement));
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   window.addEventListener('resize', () => panel?.reposition());
+  document.documentElement.addEventListener('pointerleave', onPageLeave);
+  window.addEventListener('blur', onPageLeave);
   document.addEventListener('pointerdown', (event) => {
-    if (!refs.menu?.classList.contains('is-open')) return;
-    if (event.composedPath().includes(host)) return;
-    closeMenu();
+    if (host && event.composedPath().includes(host)) return;
+    // Only clicks in the lower part of the page can be "the dock was in the way".
+    if (autoHideOn() && refs.root && event.clientY >= window.innerHeight - 160) guard.pageClick(dockVisible);
+    if (refs.menu?.classList.contains('is-open')) closeMenu();
   }, true);
 }
 
-start().catch(() => {});
+if (globalThis.chrome?.runtime?.id) start().catch(() => {});

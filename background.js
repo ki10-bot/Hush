@@ -1,12 +1,15 @@
-import { parsePlayerLink, oembedUrl } from './js/player/links.js';
+import { parsePlayerLink, oembedUrl, trackKeyFor } from './js/player/links.js';
+import { paletteFromBlob, samePalette } from './js/player/palette.js';
+import { lookupBpm } from './js/player/bpm.js';
 
 const OFFSCREEN_URL = 'offscreen.html';
 const PLAYER_CONFIG_KEY = 'hush-player:v1';
 const PLAYER_LIVE_KEY = 'hush-player:live';
-const INPAGE_CSS_KEY = 'hush-inpage-css';
+const PIN_QUEUE_KEY = 'hush-pin-requests';
+const WEB_DOCK_SNAPSHOT_KEY = 'hush-webdock:snapshot';
 const REFERER_RULE_ID = 4101;
 const REFERER_VALUE = 'https://ki10-bot.github.io/';
-const DEFAULT_CONFIG = Object.freeze({ url: '', loop: false, volume: 70, position: 0, tempo: {}, meta: null });
+const DEFAULT_CONFIG = Object.freeze({ url: '', loop: false, volume: 70, position: 0, tempo: {}, meta: null, autoTempo: true, palettes: {} });
 const HUSH_APPS = new Set(['finder', 'settings', 'widgets', 'spaces', 'player']);
 
 // ---------------------------------------------------------------------------
@@ -50,7 +53,7 @@ async function installRefererRule() {
 
 chrome.runtime.onInstalled.addListener(() => {
   installRefererRule();
-  chrome.storage.local.remove(INPAGE_CSS_KEY).catch(() => {});
+  chrome.storage.local.remove('hush-inpage-css').catch(() => {});
 });
 chrome.runtime.onStartup.addListener(installRefererRule);
 
@@ -166,7 +169,8 @@ async function refreshMeta(link) {
   const config = await getConfig();
   if (config.url !== link.url) return;
   await setConfig({ meta });
-  await setLive({ thumbnail: meta.thumbnail, metaTitle: meta.title, metaArtist: meta.artist });
+  const live = await setLive({ thumbnail: meta.thumbnail, metaTitle: meta.title, metaArtist: meta.artist });
+  enrich(live);
 }
 
 async function loadTrack(url, { startAt = 0, autoplay = true } = {}) {
@@ -195,7 +199,8 @@ async function onHostState(state) {
   if (!state || typeof state !== 'object') return;
   const config = await getConfig();
   if (state.url && config.url && state.url !== config.url) return;
-  await setLive({ ...state });
+  const live = await setLive({ ...state });
+  enrich(live);
   const settled = ['paused', 'ended', 'error'].includes(state.status);
   if (state.url && (settled || Date.now() - lastPositionSave > 15000)) {
     lastPositionSave = Date.now();
@@ -247,12 +252,16 @@ async function playerCommand(cmd, payload = {}) {
       const bpm = Math.round(Math.min(200, Math.max(40, Number(payload.bpm) || 0)));
       if (!key || !bpm) return { ok: false, error: 'invalid' };
       const tempo = { ...(config.tempo || {}) };
-      tempo[key] = { bpm, at: Math.max(0, Number(payload.at) || 0) }; // a beat, as a position in the track (ms)
-      const keys = Object.keys(tempo);
-      if (keys.length > 60) keys.slice(0, keys.length - 60).forEach((old) => delete tempo[old]);
-      await setConfig({ tempo });
+      // `at` is a beat, as a position in the track (ms).
+      delete tempo[key];
+      tempo[key] = { bpm, at: Math.max(0, Number(payload.at) || 0), source: 'tap' };
+      await setConfig({ tempo: trimTempo(tempo) });
       return { ok: true };
     }
+    case 'autotempo':
+      await setConfig({ autoTempo: payload.value !== false });
+      if (payload.value !== false) enrich(await getLive());
+      return { ok: true };
     case 'stop': {
       const live = await getLive();
       await closeOffscreen();
@@ -273,6 +282,153 @@ async function playerCommand(cmd, payload = {}) {
     default:
       return { ok: false, error: 'unknown' };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Cover colours and tempo for the visuals
+
+const TEMPO_LIMIT = 300;
+const PALETTE_LIMIT = 60;
+const enriching = new Set();
+
+function trimTempo(tempo) {
+  const keys = Object.keys(tempo);
+  // Tapped tempos are worth more than looked-up ones; drop lookups first.
+  let excess = keys.length - TEMPO_LIMIT;
+  for (const key of keys) {
+    if (excess <= 0) break;
+    if (tempo[key]?.source !== 'tap') { delete tempo[key]; excess -= 1; }
+  }
+  for (const key of Object.keys(tempo)) {
+    if (excess <= 0) break;
+    delete tempo[key];
+    excess -= 1;
+  }
+  return tempo;
+}
+
+function youtubeThumb(id) {
+  return /^[\w-]{6,20}$/.test(id || '') ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '';
+}
+
+async function computePalette(url) {
+  const config = await getConfig();
+  if (config.palettes?.[url]) return config.palettes[url];
+  const response = await fetch(url, { credentials: 'omit' });
+  if (!response.ok) throw new Error(String(response.status));
+  const palette = await paletteFromBlob(await response.blob());
+  if (!palette) return null;
+  const palettes = { ...(config.palettes || {}) };
+  delete palettes[url];
+  palettes[url] = palette;
+  const keys = Object.keys(palettes);
+  if (keys.length > PALETTE_LIMIT) keys.slice(0, keys.length - PALETTE_LIMIT).forEach((old) => delete palettes[old]);
+  await setConfig({ palettes });
+  return palette;
+}
+
+function once(id, task) {
+  if (enriching.has(id)) return;
+  enriching.add(id);
+  Promise.resolve().then(task).catch(() => {}).finally(() => enriching.delete(id));
+}
+
+// Fills in what the embeds don't tell: the cover of the current song in a
+// YouTube playlist, the cover colours and the song's tempo.
+function enrich(live) {
+  if (!live?.url) return;
+  if (live.source === 'youtube' && live.trackId) {
+    const thumb = youtubeThumb(live.trackId);
+    if (thumb && thumb !== live.thumbnail) {
+      setLive({ thumbnail: thumb }).then(enrich);
+      return;
+    }
+  }
+  const thumbnail = live.thumbnail;
+  if (thumbnail && live.paletteFor !== thumbnail) {
+    once(`palette:${thumbnail}`, async () => {
+      const palette = await computePalette(thumbnail);
+      const current = await getLive();
+      if (current?.thumbnail !== thumbnail) return;
+      if (!samePalette(palette, current.palette) || current.paletteFor !== thumbnail) {
+        await setLive({ palette: palette || null, paletteFor: thumbnail });
+      }
+    });
+  }
+  const title = live.title || live.metaTitle;
+  if (!title) return;
+  const key = trackKeyFor(live);
+  once(`tempo:${key}`, async () => {
+    const config = await getConfig();
+    if (config.autoTempo === false || config.tempo?.[key]) return;
+    const bpm = await lookupBpm({ title, artist: live.artist || live.metaArtist || '', duration: live.duration || 0 });
+    const fresh = await getConfig();
+    if (fresh.tempo?.[key]) return; // tapped in the meantime
+    const tempo = { ...(fresh.tempo || {}) };
+    tempo[key] = bpm ? { bpm, at: 0, source: 'auto' } : { bpm: 0, at: 0, source: 'none', checked: Date.now() };
+    await setConfig({ tempo: trimTempo(tempo) });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Pinning from the web dock. Hush owns the pinned list, so requests are queued
+// and Hush applies them (right away if a Hush tab is open, else on next open).
+// The web dock snapshot is patched at once so every site shows the change.
+
+function normalizePageUrl(raw) {
+  try {
+    const url = new URL(String(raw || ''));
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    url.hash = '';
+    let href = url.href;
+    if (href.endsWith('/')) href = href.slice(0, -1);
+    return href;
+  } catch {
+    return '';
+  }
+}
+
+async function faviconDataUrl(pageUrl) {
+  try {
+    const src = new URL(chrome.runtime.getURL('/_favicon/'));
+    src.searchParams.set('pageUrl', pageUrl);
+    src.searchParams.set('size', '64');
+    const response = await fetch(src.toString());
+    if (!response.ok) return '';
+    const blob = await response.blob();
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:${blob.type || 'image/png'};base64,${btoa(binary)}`;
+  } catch {
+    return '';
+  }
+}
+
+function pinRequest(op, raw, title, sender) {
+  return serial(async () => {
+    const url = normalizePageUrl(raw);
+    if (!url) return { ok: false, error: 'url' };
+    const cleanTitle = String(title || sender.tab?.title || new URL(url).hostname).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80);
+    const stored = await chrome.storage.local.get([PIN_QUEUE_KEY, WEB_DOCK_SNAPSHOT_KEY]);
+    const queue = Array.isArray(stored[PIN_QUEUE_KEY]) ? stored[PIN_QUEUE_KEY].slice(-49) : [];
+    queue.push({ op, url, title: cleanTitle, at: Date.now() });
+    const patch = { [PIN_QUEUE_KEY]: queue };
+    const snapshot = stored[WEB_DOCK_SNAPSHOT_KEY];
+    if (snapshot?.groups) {
+      const groups = snapshot.groups.map((group) => group.filter((item) => !(item.source === 'dock-pinned' && normalizePageUrl(item.url) === url)));
+      if (op === 'pin') {
+        const favicon = await faviconDataUrl(url);
+        const item = { id: `pending:${url}`, kind: 'link', source: 'dock-pinned', url, title: cleanTitle, favicon, darkFavicon: false };
+        const index = groups.findIndex((group) => group.some((entry) => entry.source === 'dock-pinned'));
+        if (index >= 0) groups[index].push(item);
+        else groups.splice(Math.min(1, groups.length), 0, [item]);
+      }
+      patch[WEB_DOCK_SNAPSHOT_KEY] = { ...snapshot, groups: groups.filter((group) => group.length), at: Date.now() };
+    }
+    await chrome.storage.local.set(patch);
+    return { ok: true };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -349,6 +505,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return reply(openHushApp(String(message.app || ''), sender));
     case 'hush:tab-hosts':
       return reply(openTabHosts());
+    case 'hush:pin-url':
+      return reply(pinRequest('pin', message.url, message.title, sender));
+    case 'hush:unpin-url':
+      return reply(pinRequest('unpin', message.url, message.title, sender));
     default:
       return false;
   }
