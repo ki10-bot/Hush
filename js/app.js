@@ -96,10 +96,15 @@ const FONT_STACKS = {
   cormorant: "'Cormorant Garamond', 'Times New Roman', serif",
   playfair: "'Playfair Display', Georgia, serif",
   bodoni: "'Bodoni Moda', 'Times New Roman', serif",
+  apple: "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif",
+  manrope: "'Manrope', 'Inter', 'Segoe UI', sans-serif",
   custom: "'HushCustom', 'Orbitron', 'SF Mono', ui-monospace, monospace"
 };
 
 const FONT_STYLES = Object.freeze({ cormorant: 'italic', playfair: 'italic', bodoni: 'italic' });
+// Calm fonts read best light and a little tighter than the display faces.
+const FONT_WEIGHTS = Object.freeze({ apple: 300, manrope: 300 });
+const FONT_TRACKING = Object.freeze({ apple: '.10em', manrope: '.12em' });
 const DOCK_SIDES = Object.freeze(['bottom', 'top', 'left', 'right']);
 const CLOCK_SCALE_MIN = 0.6;
 const CLOCK_SCALE_MAX = 4;
@@ -1309,6 +1314,8 @@ function applyFont() {
   const stack = FONT_STACKS[state.settings.font] || FONT_STACKS.orbitron;
   document.documentElement.style.setProperty('--font-display', stack);
   document.documentElement.style.setProperty('--font-style', FONT_STYLES[state.settings.font] || 'normal');
+  document.documentElement.style.setProperty('--font-weight-display', String(FONT_WEIGHTS[state.settings.font] || 700));
+  document.documentElement.style.setProperty('--font-tracking', FONT_TRACKING[state.settings.font] || '.16em');
   if (state.settings.font === 'custom' && state.settings.customFont) ensureCustomFontFace(state.settings.customFont);
   else document.getElementById('hushCustomFont')?.remove();
 }

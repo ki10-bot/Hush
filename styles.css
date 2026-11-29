@@ -2972,3 +2972,10 @@ html.hush-booting, html.hush-booting body { background: #000 !important; }
   transition: opacity .7s cubic-bezier(.22, .61, .36, 1);
 }
 .boot-veil.is-lifting { opacity: 0; }
+
+/* Calm fonts: Apple (SF Pro on macOS, bundled Inter elsewhere) and Manrope */
+@font-face { font-family: 'Inter'; src: url('assets/fonts/Inter.woff2') format('woff2'); font-style: normal; font-weight: 100 900; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Inter'; src: url('assets/fonts/InterCyrillic.woff2') format('woff2'); font-style: normal; font-weight: 100 900; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'Manrope'; src: url('assets/fonts/Manrope.woff2') format('woff2'); font-style: normal; font-weight: 200 800; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Manrope'; src: url('assets/fonts/ManropeCyrillic.woff2') format('woff2'); font-style: normal; font-weight: 200 800; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+.clock__time { font-weight: var(--font-weight-display, 700); letter-spacing: var(--font-tracking, .16em); }
