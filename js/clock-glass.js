@@ -172,30 +172,94 @@ const ringArea = (ring) => {
   return a / 2;
 };
 
-/** SVG path of rings; marked corners get a small rounding of radius `r`. */
+/**
+ * Rounds the marked corners of a ring. The radius is measured along the
+ * contour (not just to the next sample point), so corners next to a curve –
+ * cut terminals on an arch – get the same soft rounding as rectangle
+ * corners. Neighbouring rounded corners share the edge between them; a
+ * sharp unmarked corner is never swallowed.
+ * Returns path commands: ['M'|'L', x, y] and ['Q', cx, cy, x, y].
+ */
+function roundRing(ring, r) {
+  const m = ring.length;
+  const at = (i) => ring[((i % m) + m) % m];
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const turn = (i) => {
+    const a = at(i - 1);
+    const p = at(i);
+    const b = at(i + 1);
+    const ux = p[0] - a[0];
+    const uy = p[1] - a[1];
+    const vx = b[0] - p[0];
+    const vy = b[1] - p[1];
+    const lu = Math.hypot(ux, uy) || 1;
+    const lv = Math.hypot(vx, vy) || 1;
+    return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv))));
+  };
+  const SHARP = 0.6;               // rad – unmarked corners sharper than this stay intact
+  /** Free length from corner i walking in direction `dir`. */
+  const reach = (i, dir) => {
+    let d = 0;
+    for (let k = 1; k < m; k += 1) {
+      const j = i + dir * k;
+      d += dist(at(j - dir), at(j));
+      if (at(j)[2]) return Math.min(r, d / 2);
+      if (turn(j) > SHARP) return Math.min(r, d * 0.92);
+      if (d >= r) return r;
+    }
+    return Math.min(r, d / 2);
+  };
+  /** Point at arc length `len` from corner i in direction `dir`; plus the vertices passed. */
+  const walk = (i, dir, len) => {
+    let left = len;
+    let k = 0;
+    for (;;) {
+      const a = at(i + dir * k);
+      const b = at(i + dir * (k + 1));
+      const l = dist(a, b);
+      if (l >= left || k > m) {
+        const t = l ? left / l : 0;
+        return { point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], passed: k };
+      }
+      left -= l;
+      k += 1;
+    }
+  };
+  const corners = new Map();
+  const skip = new Set();
+  for (let i = 0; i < m; i += 1) {
+    if (!ring[i][2] || r <= 0) continue;
+    const rr = Math.min(reach(i, -1), reach(i, 1));
+    if (rr < 0.05) continue;
+    const a = walk(i, -1, rr);
+    const b = walk(i, 1, rr);
+    for (let k = 1; k <= a.passed; k += 1) skip.add(((i - k) % m + m) % m);
+    for (let k = 1; k <= b.passed; k += 1) skip.add((i + k) % m);
+    corners.set(i, [a.point, b.point]);
+  }
+  const out = [];
+  for (let i = 0; i < m; i += 1) {
+    if (skip.has(i) && !corners.has(i)) continue;
+    const p = ring[i];
+    const c = corners.get(i);
+    if (c) {
+      out.push([out.length ? 'L' : 'M', c[0][0], c[0][1]], ['Q', p[0], p[1], c[1][0], c[1][1]]);
+    } else {
+      out.push([out.length ? 'L' : 'M', p[0], p[1]]);
+    }
+  }
+  return out;
+}
+
+/** SVG path of rings; marked corners are rounded with radius `r`. */
 function ringsToPath(rings, r, dx, dy) {
   let d = '';
   for (const ring of rings) {
-    const m = ring.length;
-    for (let i = 0; i < m; i += 1) {
-      const p = ring[i];
-      const x = p[0] + dx;
-      const y = p[1] + dy;
-      if (!p[2] || r <= 0) {
-        d += `${i ? 'L' : 'M'}${r2(x)} ${r2(y)}`;
-        continue;
-      }
-      const a = ring[(i - 1 + m) % m];
-      const b = ring[(i + 1) % m];
-      const la = Math.hypot(a[0] - p[0], a[1] - p[1]) || 1;
-      const lb = Math.hypot(b[0] - p[0], b[1] - p[1]) || 1;
-      const ra = Math.min(r, la / 2);
-      const rb = Math.min(r, lb / 2);
-      const ax = x + (a[0] - p[0]) / la * ra;
-      const ay = y + (a[1] - p[1]) / la * ra;
-      const bx = x + (b[0] - p[0]) / lb * rb;
-      const by = y + (b[1] - p[1]) / lb * rb;
-      d += `${i ? 'L' : 'M'}${r2(ax)} ${r2(ay)}Q${r2(x)} ${r2(y)} ${r2(bx)} ${r2(by)}`;
+    if (ring.length < 3) continue;
+    for (const c of roundRing(ring, r)) {
+      d += c[0] === 'Q'
+        ? `Q${r2(c[1] + dx)} ${r2(c[2] + dy)} ${r2(c[3] + dx)} ${r2(c[4] + dy)}`
+        : `${c[0]}${r2(c[1] + dx)} ${r2(c[2] + dy)}`;
     }
     d += 'Z';
   }
@@ -213,6 +277,7 @@ function ringsToPath(rings, r, dx, dy) {
 // what gives the digits their soft, elongated curves (measured from iPhone
 // photos of the lock-screen clock).
 
+const CORNER = 0.36;            // radius of rounded ends and corners : stroke
 const ARCH_OUTER = 0.9;         // outer arch height : half width
 const ARCH_INNER = 1.65;        // counter arch height : half width
 const EXP_OUTER = 2.12;         // outer arch: a touch fuller than an ellipse
@@ -228,13 +293,13 @@ const se = (v, n) => Math.sign(v) * Math.abs(v) ** (2 / n);
  * half: 'both' | 'left' | 'right'. `f` (0–1) flattens both arches when the
  * digit is too short for their natural height.
  */
-function arch({ x0, x1, y, dir = 1, S, Sh, f = 1, half = 'both' }) {
+function arch({ x0, x1, y, dir = 1, S, Sh, f = 1, half = 'both', minDepth = 0, innerHeight = 0 }) {
   const cx = (x0 + x1) / 2;
   const rxo = (x1 - x0) / 2;
   const rxi = Math.max(0.5, rxo - S);
   const ao = Math.max(0.5, ARCH_OUTER * rxo * f);
-  const ai = Math.max(0.5, ARCH_INNER * rxi * f);
-  const depth = Math.max(ao, Sh + ai);
+  const ai = Math.max(0.5, innerHeight || ARCH_INNER * rxi * f);
+  const depth = Math.max(ao, Sh + ai, minDepth);
   const Y = (v) => y + dir * v;
   const outer = [];
   const inner = [];
@@ -347,6 +412,30 @@ function waistFillet(upper, lower, side, yTop, yBot, d) {
   return ring;
 }
 
+/**
+ * Fills an inner (concave) corner at P with a soft curve. u and v are the
+ * directions of the two edges leaving P; the notch lies between them.
+ */
+function innerFillet(P, u, v, r) {
+  const n = (d) => {
+    const l = Math.hypot(d[0], d[1]) || 1;
+    return [d[0] / l, d[1] / l];
+  };
+  const [ux, uy] = n(u);
+  const [vx, vy] = n(v);
+  const e = Math.max(0.4, r * 0.08);   // overlap into the solid parts
+  const A = [P[0] + ux * r, P[1] + uy * r];
+  const B = [P[0] + vx * r, P[1] + vy * r];
+  const ring = [[P[0] - (ux + vx) * e, P[1] - (uy + vy) * e, false], [A[0] - vx * e, A[1] - vy * e, false]];
+  for (let i = 0; i <= 12; i += 1) {
+    const t = i / 12;
+    const w = 1 - t;
+    ring.push([w * w * A[0] + 2 * w * t * P[0] + t * t * B[0], w * w * A[1] + 2 * w * t * P[1] + t * t * B[1], false]);
+  }
+  ring.push([B[0] - ux * e, B[1] - uy * e, false]);
+  return ring;
+}
+
 /** Keeps the part of a ring with y ≥ yMin; the cut corners get rounded. */
 function clipAbove(ring, yMin) {
   return clipBelow(ring.map(([x, y, r]) => [x, -y, r]), -yMin).map(([x, y, r]) => [x, -y, r]);
@@ -421,6 +510,8 @@ function glyph(ch, W, H, S) {
       const fy = W * 0.2 + H * 0.02;
       const tv = Sh * 1.12;
       ring([[w - S * 0.4, 0, false], [w - S, 0, false], [0, fy, true], [0, fy + tv, true], [w - S, tv, false], [w - S * 0.4, tv, false]]);
+      // Soft inner corner where the flag meets the stem.
+      ring(innerFillet([w - S, tv], [0, 1], [-(w - S), fy], S * 0.45));
       return { w, pieces };
     }
     case '2': {
@@ -451,7 +542,9 @@ function glyph(ch, W, H, S) {
       };
       let xe = hs;
       for (let i = 0; i < 4; i += 1) xe -= leftEdgeAt(diagonal(xe), yBase);
-      const diag = diagonal(xe).map((r) => clipBelow(clipLeft(r, 0), H));
+      // It only reaches into the base, so the base's rounded bottom-left
+      // corner stays intact.
+      const diag = diagonal(xe).map((r) => clipBelow(clipLeft(r, 0), yBase + Sh * 0.5));
       pieces.push(diag);
       rect(0, yBase, W, H, [false, true, true, true]);
       return { w: W, pieces };
@@ -498,21 +591,40 @@ function glyph(ch, W, H, S) {
       return { w: W, pieces };
     }
     case '5': {
-      const bowlTop = H * 0.4;
+      // Very short, heavy digits: the bowl moves up a little so stem end,
+      // aperture and lower terminal all keep their minimum size.
+      const ext0 = S * 0.15;
+      const gap0 = S * 0.45;
+      const yTlim = H - Sh - S * 0.1;
+      const bowlTop = Math.min(H * 0.4, Math.max(Sh + S * 0.3, yTlim - gap0 - ext0 - Sh));
       const f = fit((H - bowlTop) / 2);
       rect(0, 0, W * 0.96, Sh);
+      const bot = A({ x0: 0, x1: W, y: H, dir: -1, f });
       const right = A({ x0: 0, x1: W, y: bowlTop, f, half: 'right' });
       ring(right.ring);
-      const left = A({ x0: 0, x1: W, y: bowlTop, f, half: 'left' });
-      const bot = A({ x0: 0, x1: W, y: H, dir: -1, f });
-      // The aperture (gap between stem and lower terminal) stays ~one stroke
-      // tall; on short, heavy digits the stem ends higher to make room.
-      const gap = S * 0.95;
+      // Aperture (gap between the stem's end and the lower terminal): about
+      // one stroke, a little less on very short digits.
       const yTmax = H - Sh - S * 0.3;
-      const y5 = Math.max(bowlTop + Sh * 0.5, Math.min(bowlTop + Sh + left.ai * 0.45, yTmax - gap));
+      const r = CORNER * S;
+      const wish = Math.max(bowlTop + Sh + right.ai * 0.5, bowlTop + right.ao + r + 1);
+      let y5 = Math.min(wish, yTmax - S * 0.95);
+      y5 = Math.max(y5, Math.min(bowlTop + Sh + S * 0.6, yTmax - S * 0.55));
+      // The stem always reaches below the bowl's top stroke.
+      y5 = Math.min(Math.max(y5, bowlTop + Sh + ext0), Math.max(bowlTop + Sh + ext0, yTlim - gap0));
+      // As in SF, the counter is asymmetric: its left side meets the stem
+      // higher up and runs straight down into it (no beak), the right side
+      // stays a deep round curve.
+      const below = Math.min(S * 0.35, (y5 - bowlTop - Sh) * 0.5);
+      const innerHeight = Math.max(0.5, Math.min(right.ai, y5 - below - bowlTop - Sh));
+      const left = A({ x0: 0, x1: W, y: bowlTop, f, half: 'left', innerHeight, minDepth: y5 - bowlTop + 1 });
+      // The bowl's left half carries the stem's end; its horizontal cut is
+      // the terminal with two round corners.
       ring(clipBelow(left.ring, y5));
-      rect(0, Sh * 0.5, S, y5, [false, false, false, true]);
-      const yT = Math.min(yTmax, Math.max(y5 + gap, Math.min(H - bot.depth - S * 0.3, H * 0.78)));
+      // The stem rectangle stops where the band takes over the left edge, so
+      // none of its sharp corners can peek out next to a rounding.
+      if (y5 - r - 0.5 >= bowlTop + left.ao) rect(0, Sh * 0.5, S, bowlTop + left.ao, plain);
+      else rect(0, Sh * 0.5, S, y5, [false, false, true, true]);
+      const yT = Math.max(y5 + gap0, Math.min(yTmax, Math.max(y5 + S * 0.95, Math.min(H - bot.depth - S * 0.3, H * 0.78))));
       rect(W - S, bowlTop + right.depth, W, H - bot.depth, plain);
       if (yT > H - bot.depth) {
         // Cut only the left half: a simple band, so the cut stays clean.
@@ -528,11 +640,15 @@ function glyph(ch, W, H, S) {
     case '9': {
       // 9 is the 6 turned upside down.
       if (ch === '9') map = (x, y) => [W - x, H - y];
-      const term = H * 0.29;
-      const top = A({ x0: 0, x1: W, y: 0, f: fit(term - S * 0.3) });
-      ring(top.ring);
-      rect(W - S, top.depth, W, Math.max(term, top.depth + S * 0.2), roundBottom);
       const bowlTop = H * 0.373;
+      // The top arch keeps its natural round shape; the terminal is simply
+      // the end of the arch, cut flat (with two round corners) – on tall
+      // digits after a straight stretch, on short ones still in the curve.
+      const term = Math.max(Sh * 0.6, Math.min(H * 0.29, bowlTop - S * 0.5));
+      const ft = fit(bowlTop - S * 0.2);
+      const top = A({ x0: 0, x1: W, y: 0, f: ft, half: 'left' });
+      ring(top.ring);
+      ring(clipBelow(A({ x0: 0, x1: W, y: 0, f: ft, half: 'right', minDepth: term + 1 }).ring, term));
       const fb = fit((H - bowlTop) / 2);
       const bowl = A({ x0: 0, x1: W, y: bowlTop, f: fb });
       const bot = A({ x0: 0, x1: W, y: H, dir: -1, f: fb });
@@ -562,13 +678,16 @@ function glyph(ch, W, H, S) {
       const x0 = W * 0.04;
       const x1 = W - W * 0.04;
       const ht = waist + hh;
-      const ft = fit(ht / 2, x1 - x0);
-      const t1 = A({ x0, x1, y: 0, f: ft });
-      const t2 = A({ x0, x1, y: ht, dir: -1, f: ft });
+      // The smaller upper bowl has slightly lighter strokes (as in SF), so
+      // its counter stays an open, rounded slot even at heavy weights.
+      const Su = S * 0.92;
+      const ft = archFit(ht / 2, x1 - x0, Su, Sh);
+      const t1 = A({ x0, x1, y: 0, f: ft, S: Su });
+      const t2 = A({ x0, x1, y: ht, dir: -1, f: ft, S: Su });
       ring(t1.ring);
       ring(t2.ring);
-      rect(x0, t1.depth, x0 + S, ht - t2.depth, plain);
-      rect(x1 - S, t1.depth, x1, ht - t2.depth, plain);
+      rect(x0, t1.depth, x0 + Su, ht - t2.depth, plain);
+      rect(x1 - Su, t1.depth, x1, ht - t2.depth, plain);
       const yb = waist - hh;
       const fb = fit((H - yb) / 2);
       const b1 = A({ x0: 0, x1: W, y: yb, f: fb });
@@ -599,7 +718,7 @@ export function layoutClock(text, { size = BASE_SIZE, stretch = 1, weight = 600 
   const W = (H1 / ASPECT) * (0.94 + w * 0.12);
   const S = W * (0.07 + w * 0.33);
   const pad = Math.ceil(Math.max(S * 0.9, size * 0.08));
-  const corner = S * 0.13;
+  const corner = S * CORNER;
   let x = 0;
   let previous = null;
   let d = '';
