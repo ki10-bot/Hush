@@ -65,10 +65,10 @@ function scopeCss(text) {
 const OWN_CSS = `
 :host { all: initial !important; position: fixed !important; left: 0 !important; top: 0 !important; width: 0 !important; height: 0 !important; z-index: 2147483646 !important; display: block !important; }
 .hush-root { position: static !important; width: 0 !important; height: 0 !important; min-height: 0 !important; overflow: visible !important; background: none !important; margin: 0 !important; padding: 0 !important; color: var(--text); font-size: 13px; line-height: normal; }
-.hush-root .dock-wrap, .hush-root .dock, .hush-root.dock-autohide.dock-visible .dock-wrap { pointer-events: none !important; }
-.hush-root .dock-item, .hush-root .webdock-gear { pointer-events: auto; }
-.hush-root.dock-autohide:not(.dock-visible) .dock-item, .hush-root.dock-autohide:not(.dock-visible) .webdock-gear,
-.hush-root.dock-leaving .dock-item, .hush-root.dock-leaving .webdock-gear { pointer-events: none !important; }
+.hush-root .dock-wrap, .hush-root.dock-autohide.dock-visible .dock-wrap { pointer-events: none !important; }
+.hush-root .dock, .hush-root .dock-item, .hush-root .webdock-gear { pointer-events: auto !important; }
+.hush-root.dock-autohide:not(.dock-visible) .dock, .hush-root.dock-autohide:not(.dock-visible) .dock-item,
+.hush-root.dock-autohide:not(.dock-visible) .webdock-gear { pointer-events: none !important; }
 .hush-root.dock-autohide.dock-visible.dock-leaving .dock-wrap { opacity: 0 !important; }
 .hush-root.is-hidden .dock-wrap, .hush-root.is-hidden .hush-player { display: none !important; }
 .hush-root.is-fullscreen .dock-wrap { display: none !important; }
@@ -116,11 +116,37 @@ async function loadStyles() {
   }
 }
 
+// Everything Hush shows on a page is solid: a press on the dock, its menu or
+// the player must never also reach the website. Events from inside the
+// shadow root bubble out through the host element, so the host stops them
+// there – after Hush's own handlers ran, before the page's handlers on
+// body, document or window see them.
+export const SHIELDED_EVENTS = Object.freeze([
+  'pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu',
+  'touchstart', 'touchmove', 'touchend', 'touchcancel', 'keydown', 'keyup', 'keypress', 'dragstart', 'selectstart'
+]);
+const FORM_FIELD = 'input, textarea, select, [contenteditable]';
+
+export function shieldHost(target, { onPress } = {}) {
+  const stop = (event) => {
+    event.stopPropagation();
+    if (event.type === 'pointerdown') onPress?.(event);
+    // No text selection or drag starting on the page from a press on the dock.
+    const inField = event.composedPath().some((node) => node?.matches?.(FORM_FIELD));
+    if (!inField && (event.type === 'mousedown' || event.type === 'dragstart' || event.type === 'selectstart') && event.cancelable) event.preventDefault();
+  };
+  SHIELDED_EVENTS.forEach((type) => target.addEventListener(type, stop));
+}
+
 function mount() {
   if (mounted) return;
   mounted = true;
   host = document.createElement('hush-dock');
   shadow = host.attachShadow({ mode: 'closed' });
+  shieldHost(host, {
+    // A press while the dock is fading out keeps it.
+    onPress: () => { if (refs.root?.classList.contains('dock-leaving')) setDockVisible(true); }
+  });
   const root = document.createElement('div');
   root.className = 'hush-root';
   root.innerHTML = `
@@ -433,7 +459,8 @@ function setDockVisible(visible, { quiet = false } = {}) {
     return;
   }
   if (!dockVisible) return;
-  // While it fades out, clicks already go to the page underneath.
+  // While it fades out it stays solid: a click that still lands on it is
+  // meant for the dock (and brings it back), never for the page underneath.
   refs.root.classList.add('dock-leaving');
   hideTip();
   hideTimer = setTimeout(() => {

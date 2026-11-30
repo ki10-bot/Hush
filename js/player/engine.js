@@ -170,16 +170,25 @@ function listen(frame, embedOrigin, onMessage) {
   return () => window.removeEventListener('message', handler);
 }
 
-// Some players never confirm autoplay when the browser blocks it.
-function watchAutoplay(ctx, isPlaying, retry) {
-  let tries = 0;
+// Starting can take a while (first load of the embed, an ad, a slow
+// machine), and some players refuse the very first play() call. So Hush is
+// patient: it asks again several times, then – where the player supports it –
+// starts muted and turns the sound on as soon as it runs. Only if nothing
+// works does it report "blocked".
+const AUTOPLAY_RETRIES = [2, 4, 10, 13];  // seconds
+const AUTOPLAY_MUTED_AT = 7;
+const AUTOPLAY_GIVE_UP = 16;
+function watchAutoplay(ctx, isPlaying, retry, mutedStart) {
+  let seconds = 0;
   const timer = setInterval(() => {
     if (isPlaying()) { clearInterval(timer); return; }
-    tries += 1;
-    if (tries === 3) retry();
-    if (tries >= 8) {
+    seconds += 1;
+    if (mutedStart && seconds === AUTOPLAY_MUTED_AT) mutedStart();
+    else if (AUTOPLAY_RETRIES.includes(seconds)) retry();
+    // Still loading on a slow connection: keep waiting a little longer.
+    if (seconds >= AUTOPLAY_GIVE_UP && !(ctx.state.status === 'buffering' && seconds < 30)) {
       clearInterval(timer);
-      if (!isPlaying() && ctx.state.status !== 'error') ctx.update({ status: 'paused', error: 'autoplay' });
+      if (!isPlaying() && ctx.state.status !== 'error') ctx.update({ status: 'paused', error: 'autoplay' }, true);
     }
   }, 1000);
   return () => clearInterval(timer);
@@ -193,8 +202,31 @@ function youtubeEngine(ctx) {
   let wantPlay = ctx.autoplay;
   let skipTimer = 0;
   let stopAutoplay = () => {};
+  let mutedStart = false;     // started muted as a fallback, sound still to be turned on
+  let muted = null;           // last mute state reported by the player
+  let soundCheck = 0;
   const send = sender(frame, embedOrigin);
   const post = (func, args = []) => send(JSON.stringify({ event: 'command', func, args, id: 1, channel: 'widget' }));
+  const startMuted = () => {
+    mutedStart = true;
+    post('mute');
+    post('playVideo');
+  };
+  // Once a muted fallback start runs: sound on. If the browser keeps it
+  // muted, don't play silently – pause and say so.
+  const soundOn = () => {
+    if (!mutedStart) return;
+    mutedStart = false;
+    post('unMute');
+    post('setVolume', [ctx.volume]);
+    clearTimeout(soundCheck);
+    soundCheck = setTimeout(() => {
+      if (muted === true || !['playing', 'buffering'].includes(ctx.state.status)) {
+        post('pauseVideo');
+        ctx.update({ status: 'paused', error: 'autoplay' }, true);
+      }
+    }, 2500);
+  };
   const hello = () => send(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }));
 
   let helloTimer = 0;
@@ -215,7 +247,7 @@ function youtubeEngine(ctx) {
     if (isList) post('setLoop', [ctx.state.loop]);
     if (wantPlay) {
       post('playVideo');
-      stopAutoplay = watchAutoplay(ctx, () => ['playing', 'buffering'].includes(ctx.state.status), () => post('playVideo'));
+      stopAutoplay = watchAutoplay(ctx, () => ctx.state.status === 'playing', () => post('playVideo'), startMuted);
     }
   }
 
@@ -242,9 +274,10 @@ function youtubeEngine(ctx) {
       if (finite(sampled) && sampled > 0 && Math.abs(Date.now() - sampled) < 2000) patch.positionAt = Math.round(sampled);
     }
     if (finite(info.duration) && info.duration > 0) patch.duration = Math.round(info.duration * 1000);
+    if (typeof info.muted === 'boolean') muted = info.muted;
     if (typeof info.playerState === 'number' && YT_STATES[info.playerState]) {
       patch.status = YT_STATES[info.playerState];
-      if (patch.status === 'playing') { patch.error = ''; stopAutoplay(); }
+      if (patch.status === 'playing') { patch.error = ''; stopAutoplay(); soundOn(); }
     }
     const data = info.videoData && typeof info.videoData === 'object' ? info.videoData : null;
     if (data) {
@@ -263,8 +296,16 @@ function youtubeEngine(ctx) {
   });
 
   return {
-    play() { wantPlay = true; post('playVideo'); },
-    pause() { wantPlay = false; stopAutoplay(); post('pauseVideo'); },
+    play() {
+      wantPlay = true;
+      if (muted) post('unMute');
+      post('playVideo');
+      if (ctx.state.error === 'autoplay') {
+        stopAutoplay();
+        stopAutoplay = watchAutoplay(ctx, () => ctx.state.status === 'playing', () => post('playVideo'), startMuted);
+      }
+    },
+    pause() { wantPlay = false; mutedStart = false; stopAutoplay(); clearTimeout(soundCheck); post('pauseVideo'); },
     next() { if (isList) post('nextVideo'); else post('seekTo', [(ctx.state.position + 30000) / 1000, true]); },
     prev() {
       if (isList && ctx.state.position < 3000) post('previousVideo');
@@ -273,7 +314,7 @@ function youtubeEngine(ctx) {
     seek(ms) { post('seekTo', [ms / 1000, true]); ctx.update({ position: ms }); },
     volume(v) { ctx.volume = v; post('setVolume', [v]); },
     loop(on) { if (isList) post('setLoop', [on]); },
-    destroy() { clearInterval(helloTimer); clearTimeout(skipTimer); stopAutoplay(); unlisten(); frame.remove(); }
+    destroy() { clearInterval(helloTimer); clearTimeout(skipTimer); clearTimeout(soundCheck); stopAutoplay(); unlisten(); frame.remove(); }
   };
 }
 
@@ -457,17 +498,28 @@ function audioEngine(ctx) {
   audio.addEventListener('ended', () => ctx.update({ status: 'ended' }));
   audio.addEventListener('error', () => ctx.update({ status: 'error', error: 'gone' }));
   audio.addEventListener('timeupdate', report);
-  const tryPlay = () => audio.play()?.catch?.(() => ctx.update({ status: 'paused', error: 'autoplay' }));
+  // A refused first play() is retried a few times; an interrupted one
+  // (AbortError, e.g. while the file is still loading) is not "blocked".
+  let retryTimer = 0;
+  const tryPlay = (attempt = 0) => {
+    clearTimeout(retryTimer);
+    const started = audio.play();
+    started?.catch?.((error) => {
+      if (!audio.paused) return;
+      if (attempt < 3) { retryTimer = setTimeout(() => tryPlay(attempt + 1), 1500 * (attempt + 1)); return; }
+      ctx.update({ status: 'paused', error: error?.name === 'NotAllowedError' ? 'autoplay' : '' }, true);
+    });
+  };
   if (ctx.autoplay) tryPlay();
   else ctx.update({ status: 'paused' });
   return {
-    play: tryPlay,
-    pause() { audio.pause(); },
+    play: () => tryPlay(),
+    pause() { clearTimeout(retryTimer); audio.pause(); },
     next() {},
     prev() { audio.currentTime = 0; },
     seek(ms) { audio.currentTime = ms / 1000; report(); },
     volume(v) { audio.volume = v / 100; },
     loop(on) { audio.loop = on; },
-    destroy() { audio.pause(); audio.removeAttribute('src'); audio.load?.(); audio.remove(); }
+    destroy() { clearTimeout(retryTimer); audio.pause(); audio.removeAttribute('src'); audio.load?.(); audio.remove(); }
   };
 }

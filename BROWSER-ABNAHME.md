@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.6.4
+# Browser acceptance · Hush 2.6.5
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -106,6 +106,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Loop is off on first use, toggles per click and survives reloads.
 - [ ] Music keeps playing after closing the Hush tab and while browsing other sites; volume changes apply immediately.
 - [ ] After a long pause (offscreen document closed) Play resumes at the saved position.
+- [ ] **Autostart on Windows (2.6.5):** in Chrome and Helium on Windows (autoplay allowed for the site in the browser settings), pasting a link or clicking a song under "Zuletzt gespielt" starts the music with sound, just like on macOS. A slow start (first load, ad) is waited out for up to ~16 s; if the embed only starts muted, Hush turns the sound on by itself. Only if the browser really refuses does the panel say "Der Browser hat den Start blockiert" – then the next click anywhere on the Hush screen (or Play) starts it. Music never plays silently.
 - [ ] Reduced motion (system or "Animationen" off) scales every movement down to about 40 %.
 - [ ] `newtab.html#app=player` opens the player.
 - [ ] Effects: Horizon (default), Strings, Spectrum, Ring, Edge glow, Off. Aurora, Pulse and Fireflies are gone; old settings switch to Horizon.
@@ -135,6 +136,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Fullscreen video hides the dock; page styles never leak into the dock and vice versa.
 - [ ] Reloading or updating the extension leaves no errors from already open pages; they simply show the dock again after their next reload.
 - [ ] The page cannot see the user's dock items: icons are data URLs and the shadow root is closed.
+- [ ] **Nothing clicks through (2.6.5):** pressing a dock icon, the gaps between icons, the edge of the dock glass, the gear, its menu or anything in the player panel never also clicks, selects or focuses the website behind it (test on a site with a big button or a link right under the dock, and with keyboard shortcuts like YouTube's "k" while typing in the player's link field). A click on the dock while it is just fading out still belongs to the dock and keeps it open. Once the dock has hidden completely, the page under it is clickable again; the music overlay over websites stays fully click-through.
 
 ## Opening a site
 

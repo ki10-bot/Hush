@@ -365,7 +365,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.6.4';
+const APP_VERSION = '2.6.5';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -2184,6 +2184,17 @@ function syncPlayerDockItem() {
 
 function setupPlayer() {
   player.client = createPlayerClient();
+  // If a start was blocked anyway, the next click or key press in Hush
+  // starts the music – no need to find the play button.
+  const resumeBlocked = (event) => {
+    if (event.isTrusted === false) return;
+    const live = player.client?.snapshot()?.live;
+    if (!live || live.error !== 'autoplay' || live.status === 'playing' || live.status === 'buffering') return;
+    if (event.target?.closest?.('.hush-player, [data-music-action], [data-widget-action], #contextMenu, button, input, a')) return; // controls do it themselves
+    player.client.send('play');
+  };
+  document.addEventListener('pointerdown', resumeBlocked, true);
+  document.addEventListener('keydown', resumeBlocked, true);
   player.view = playerView(player.client.snapshot());
   player.feed = createAudioFeed();
   player.fx = createFxStore();
