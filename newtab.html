@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" class="hush-booting">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,12 +9,14 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="boot-veil" id="bootVeil" aria-hidden="true"></div>
   <div class="wallpaper" id="wallpaper" aria-hidden="true"></div>
   <div class="wallpaper wallpaper--next" id="wallpaperNext" aria-hidden="true"></div>
   <video class="wallpaper-video" id="wallpaperVideo" aria-hidden="true" muted loop playsinline autoplay></video>
   <div class="wallpaper-tint" aria-hidden="true"></div>
   <div class="wallpaper-vignette" aria-hidden="true"></div>
   <canvas class="ambient-canvas" id="ambientCanvas" aria-hidden="true"></canvas>
+  <canvas class="music-canvas" id="musicCanvas" aria-hidden="true"></canvas>
 
   <div class="desktop-shell" id="app">
     <div class="clock-display" id="clockDisplay" role="button" tabindex="0" aria-label="Suche öffnen" title="Suche öffnen" aria-keyshortcuts="Space" data-shortcut="Space">
@@ -22,6 +24,7 @@
         <span class="clock__time" id="clockTime">00:00</span>
         <span class="clock__date" id="clockDate">HEUTE</span>
       </time>
+      <div class="clock-glass" id="clockGlass" aria-hidden="true" hidden></div>
     </div>
 
     <main class="desktop-surface" id="desktopSurface" data-drop="desktop">
@@ -84,9 +87,47 @@
             <label class="settings-switch"><input type="checkbox" id="setSeconds"><span></span></label>
           </div>
           <div class="settings-line">
+            <div class="settings-line__text"><strong>Uhr-Stil</strong><small>Klassisch oder vertikal mit eigener Schrift, oder wie auf dem iPhone-Sperrbildschirm</small></div>
+            <select id="setClockStyle" class="settings-select" aria-label="Uhr-Stil">
+              <option value="classic">Klassisch</option>
+              <option value="iphone">iPhone</option>
+              <option value="vertical">Vertikal</option>
+            </select>
+          </div>
+          <div class="settings-line clock-vertical-only">
+            <div class="settings-line__text"><strong>Variante</strong><small>Stunden oben, Minuten darunter – mit Sekunden und deiner Schrift</small></div>
+            <select id="setClockVertical" class="settings-select" aria-label="Variante">
+              <option value="stack">Gestapelt</option>
+              <option value="outline">Kontur</option>
+              <option value="rail">Leiste</option>
+            </select>
+          </div>
+          <div class="settings-line clock-iphone-only">
+            <div class="settings-line__text"><strong>Material</strong><small>Liquid Glass bricht den Hintergrund wie echtes Glas</small></div>
+            <select id="setClockMaterial" class="settings-select" aria-label="Material">
+              <option value="liquid">Liquid Glass</option>
+              <option value="frosted">Milchglas</option>
+              <option value="flat">Flach</option>
+            </select>
+          </div>
+          <div class="settings-line settings-line--slider clock-iphone-only">
+            <div class="settings-line__text"><strong>Dicke</strong><small id="setClockWeightValue">600</small></div>
+            <input type="range" id="setClockWeight" min="100" max="900" step="50" value="600" aria-label="Dicke">
+          </div>
+          <div class="settings-line settings-line--slider clock-iphone-only">
+            <div class="settings-line__text"><strong>Uhr-Transparenz</strong><small id="setClockTransparencyValue">15 %</small></div>
+            <input type="range" id="setClockTransparency" min="0" max="85" step="1" value="15" aria-label="Uhr-Transparenz">
+          </div>
+          <div class="settings-line settings-line--slider clock-iphone-only">
+            <div class="settings-line__text"><strong>Höhe</strong><small id="setClockStretchValue">100 %</small></div>
+            <input type="range" id="setClockStretch" min="100" max="320" step="5" value="100" aria-label="Höhe">
+          </div>
+          <div class="settings-line clock-classic-only">
             <div class="settings-line__text"><strong>Schrift</strong><small>Schriftart der Uhr</small></div>
             <select id="setFont" class="settings-select" aria-label="Schrift">
               <option value="orbitron">Orbitron</option>
+              <option value="apple">Apple · SF Pro</option>
+              <option value="manrope">Manrope</option>
               <option value="redaction10">Redaction 10</option>
               <option value="redaction">Redaction</option>
               <option value="bebas">Bebas Neue</option>
@@ -105,7 +146,7 @@
               <option value="custom">Eigene Schriftdatei</option>
             </select>
           </div>
-          <div class="settings-line">
+          <div class="settings-line clock-classic-only">
             <div class="settings-line__text"><strong>Eigene Schriftdatei</strong><small>Lokal, .woff2 / .ttf / .otf</small></div>
             <button class="settings-button" id="customFontButton" type="button">Datei auswählen</button>
             <input type="file" id="customFontInput" accept=".woff2,.ttf,.otf,font/woff2,font/ttf,font/otf" hidden>
@@ -141,6 +182,10 @@
           <div class="settings-line">
             <div class="settings-line__text"><strong>Raster</strong><small>Symbole am Raster ausrichten</small></div>
             <label class="settings-switch"><input type="checkbox" id="setGridEnabled" checked><span></span></label>
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Raster für Widgets</strong><small>Position und Größe der Widgets am selben Raster ausrichten</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setWidgetGrid"><span></span></label>
           </div>
         </section>
 
@@ -208,8 +253,8 @@
             </select>
           </div>
           <div class="settings-line settings-line--slider">
-            <div class="settings-line__text"><strong>Transparenz</strong><small id="setDockAlphaValue">62 %</small></div>
-            <input type="range" id="setDockAlpha" min="20" max="95" step="1" value="62">
+            <div class="settings-line__text"><strong>Transparenz</strong><small id="setDockTransparencyValue">38 %</small></div>
+            <input type="range" id="setDockTransparency" min="0" max="95" step="1" value="38" aria-label="Transparenz">
           </div>
           <div class="settings-line settings-line--slider">
             <div class="settings-line__text"><strong>Unschärfe</strong><small id="setDockBlurValue">18 px</small></div>
@@ -222,6 +267,55 @@
           <div class="settings-line settings-line--slider">
             <div class="settings-line__text"><strong>Zuletzt besuchte Websites</strong><small id="setRecentsValue">8 Apps</small></div>
             <input type="range" id="setRecents" min="4" max="12" value="8">
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h3>Musik</h3>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Player im Dock</strong><small>YouTube, YouTube Music, Spotify, SoundCloud oder Audiodateien</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setPlayerEnabled" checked><span></span></label>
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Visuelle Effekte</strong><small>Bewegen sich nur mit dem echten Klang – bei Spotify (geschützt) bleiben sie still</small></div>
+            <select id="setPlayerVisuals" class="settings-select" aria-label="Visuelle Effekte">
+              <option value="horizon">Horizont</option>
+              <option value="strings">Saiten</option>
+              <option value="spectrum">Spektrum</option>
+              <option value="ring">Ring</option>
+              <option value="edge">Lichtkante</option>
+              <option value="pulsar">Pulsar</option>
+              <option value="tunnel">Tunnel</option>
+              <option value="off">Aus</option>
+            </select>
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Tempo automatisch erkennen</strong><small>Zeigt das Tempo (BPM) des Titels an – nachgeschlagen bei Deezer und AcousticBrainz</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setPlayerAutoTempo" checked><span></span></label>
+          </div>
+          <div class="settings-line settings-line--slider">
+            <div class="settings-line__text"><strong>Zuletzt gespielt</strong><small id="setRecentSongsValue">10 Titel</small></div>
+            <input type="range" id="setRecentSongs" min="3" max="40" step="1" value="10" aria-label="Zuletzt gespielt">
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Verlauf</strong><small id="recentSongsInfo">Im Musik-Widget (wenn nichts läuft) und im Player im Dock</small></div>
+            <button class="settings-button settings-button--small" type="button" id="clearRecentSongs">Verlauf löschen</button>
+          </div>
+        </section>
+
+        <section class="settings-group">
+          <h3>Dock auf Websites</h3>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Auf allen Websites zeigen</strong><small>Das Dock erscheint unten auf jeder Seite</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setWebDock" checked><span></span></label>
+          </div>
+          <div class="settings-line">
+            <div class="settings-line__text"><strong>Automatisch ausblenden</strong><small>Erscheint erst am unteren Rand und lernt, wenn du darunter klicken willst</small></div>
+            <label class="settings-switch"><input type="checkbox" id="setWebDockAutoHide" checked><span></span></label>
+          </div>
+          <div class="settings-line settings-line--stack">
+            <div class="settings-line__text"><strong>Ausgeblendete Websites</strong><small>Hier wieder einblenden</small></div>
+            <div class="webdock-blocked" id="webDockBlocked"></div>
           </div>
         </section>
 
@@ -275,7 +369,7 @@
       <div class="display-editor__bar" id="displayEditorBar">
         <div class="display-editor__intro">
           <strong>Display Editor</strong>
-          <span>Ziehe das Dock an eine Kante. Ziehe die Uhr frei; mit dem Griff unten rechts änderst du ihre Größe.</span>
+          <span>Ziehe das Dock an eine Kante. Ziehe die Uhr frei; mit dem Griff unten rechts änderst du ihre Größe. Beim iPhone-Stil: rechter Griff = Breite, unterer Griff = Höhe.</span>
         </div>
         <div class="display-editor__controls">
           <div class="display-editor__sides" aria-label="Dock-Seite">
@@ -288,6 +382,20 @@
             <input type="range" id="setClockScale" min="60" max="400" step="5" value="100">
             <span id="setClockScaleValue">100 %</span>
           </label>
+          <label class="display-editor__size clock-iphone-only">Uhr-Höhe
+            <input type="range" id="editorClockStretch" min="100" max="320" step="5" value="100">
+            <span id="editorClockStretchValue">100 %</span>
+          </label>
+          <div class="editor-material clock-vertical-only" role="radiogroup" aria-label="Variante">
+            <button type="button" data-clock-vertical="stack">Gestapelt</button>
+            <button type="button" data-clock-vertical="outline">Kontur</button>
+            <button type="button" data-clock-vertical="rail">Leiste</button>
+          </div>
+          <div class="editor-material clock-iphone-only" role="radiogroup" aria-label="Material">
+            <button type="button" data-clock-material="liquid">Liquid Glass</button>
+            <button type="button" data-clock-material="frosted">Milchglas</button>
+            <button type="button" data-clock-material="flat">Flach</button>
+          </div>
           <div class="editor-colors">
             <label class="editor-color">Uhrfarbe
               <input type="color" id="setClockColor" value="#f4f4f7" aria-label="Uhrfarbe">
@@ -326,6 +434,8 @@
         <div class="editor-handle editor-handle--clock" id="editorClockHandle" data-editor-drag="clock" role="button" tabindex="0" title="Uhr ziehen" aria-label="Uhr ziehen">
           Uhr ziehen
           <span class="editor-handle__resize" data-editor-resize="clock" title="Größe ändern" aria-label="Größe ändern"></span>
+          <span class="editor-handle__edge editor-handle__edge--x clock-iphone-only" data-editor-resize="width" title="Breite ändern" aria-label="Breite ändern"></span>
+          <span class="editor-handle__edge editor-handle__edge--y clock-iphone-only" data-editor-resize="stretch" title="Höhe ändern" aria-label="Höhe ändern"></span>
         </div>
       </div>
     </div>
@@ -343,18 +453,13 @@
     </div>
 
     <div class="launch-overlay" id="launchOverlay" aria-hidden="true">
-      <div class="launch-overlay__morph" aria-hidden="true"></div>
-      <div class="launch-loader" aria-hidden="true">
-        <svg class="launch-loader__h" viewBox="0 0 120 120">
-          <defs>
-            <path id="launchHShape" d="M18 10 H42 V48 H78 V10 H102 V110 H78 V72 H42 V110 H18 Z"/>
-            <clipPath id="launchHClip"><use href="#launchHShape"/></clipPath>
-          </defs>
-          <use href="#launchHShape" class="launch-loader__outline"/>
-          <g clip-path="url(#launchHClip)">
-            <path class="launch-loader__liquid" d="M-120 0 H0 C14 18 -14 38 0 60 C14 82 -14 102 0 120 H-120 Z"/>
-          </g>
-        </svg>
+      <div class="launch-overlay__veil"></div>
+      <div class="launch-overlay__card" role="status" aria-live="polite">
+        <div class="launch-overlay__halo"></div>
+        <div class="launch-overlay__icon" id="launchIcon"></div>
+        <div class="launch-overlay__title" id="launchTitle"></div>
+        <div class="launch-overlay__host" id="launchHost"></div>
+        <div class="launch-overlay__shimmer"><i></i></div>
       </div>
     </div>
 

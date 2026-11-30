@@ -9,8 +9,8 @@ export const SVG = {
   wifi: S('<path d="M2.8 8.5a13.4 13.4 0 0 1 18.4 0"/><path d="M5.7 11.7a9 9 0 0 1 12.6 0"/><path d="M8.7 14.9a4.6 4.6 0 0 1 6.6 0"/><circle cx="12" cy="18" r="1.1" fill="currentColor" stroke="none"/>'),
   hand: S('<path d="M8.6 12.2V5.7a1.6 1.6 0 0 1 3.2 0v5.1"/><path d="M11.8 10.8V4.9a1.6 1.6 0 0 1 3.2 0v5.9"/><path d="M15 10.8V6.5a1.6 1.6 0 0 1 3.2 0v6.6c0 4.2-2.5 6.9-6.5 6.9-2.4 0-4.1-1-5.4-2.8l-2.6-3.6a1.65 1.65 0 0 1 2.5-2.1l2.4 2.3"/>'),
   desktop: S('<rect x="2.5" y="3.7" width="19" height="13.2" rx="2.2"/><path d="M8 20.3h8M12 16.9v3.4"/><path d="M5.7 13.4h12.6" stroke-opacity=".35"/>'),
-  pin: S('<path d="M9 3.8h6l-.8 5.1 3.3 3.1H6.5l3.3-3.1L9 3.8Z"/><path d="M12 12v8.2"/><path d="m9.2 17.4 2.8 2.8 2.8-2.8" stroke-opacity=".55"/>'),
-  pinOff: S('<path d="M9 3.8h6l-.8 5.1 3.3 3.1H6.5l3.3-3.1L9 3.8Z"/><path d="M12 12v8.2"/><path d="m4 3 16 18" stroke="#e6a0ad"/>'),
+  pin: S('<rect x="8.1" y="3" width="7.8" height="2.5" rx="1.25"/><path class="pin-body" d="M9.7 5.5v3.7c0 .95-.5 1.8-1.3 2.3l-.9.55a1.7 1.7 0 0 0-.8 1.45v.3h10.6v-.3a1.7 1.7 0 0 0-.8-1.45l-.9-.55a2.7 2.7 0 0 1-1.3-2.3V5.5"/><path d="M12 13.8v6.7"/>'),
+  pinOff: S('<rect x="8.1" y="3" width="7.8" height="2.5" rx="1.25"/><path d="M9.7 5.5v3.7c0 .95-.5 1.8-1.3 2.3l-.9.55a1.7 1.7 0 0 0-.8 1.45v.3h10.6v-.3a1.7 1.7 0 0 0-.8-1.45l-.9-.55a2.7 2.7 0 0 1-1.3-2.3V5.5"/><path d="M12 13.8v6.7"/><path d="m4.5 4 15 16" stroke="#e6a0ad"/>'),
   trash: S('<path d="M4.5 6.6h15M9.2 6.6V4.4h5.6v2.2"/><path d="M6.6 6.6 7.5 20h9l.9-13.4"/><path d="M10.2 10v6M13.8 10v6"/>'),
   close: S('<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>'),
   image: S('<rect x="3" y="4.5" width="18" height="15" rx="2.4"/><circle cx="8.4" cy="9.5" r="1.6"/><path d="m4.2 17 4.8-4.6 3.4 3 2.7-2.4 5 4"/>'),
@@ -39,6 +39,7 @@ export const SVG = {
   command: S('<path d="M9 6.5a2.5 2.5 0 1 0-2.5 2.5H9m0 0v6m0-6h6M9 17.5A2.5 2.5 0 1 1 6.5 15H9m6-8.5a2.5 2.5 0 1 1 2.5 2.5H15m0 0v6m0-6H9m6 6a2.5 2.5 0 1 0 2.5-2.5H15"/>'),
   stack: S('<rect x="4" y="4" width="12" height="12" rx="2.2"/><path d="M8 20h10a2 2 0 0 0 2-2V8"/>'),
   window: S('<rect x="3" y="4.5" width="18" height="15" rx="2.4"/><path d="M3 9h18"/><circle cx="6.2" cy="6.8" r=".8" fill="currentColor" stroke="none"/><circle cx="8.8" cy="6.8" r=".8" fill="currentColor" stroke="none"/>'),
+  player: S('<path d="M9 17.5V5.8l10-2.3v11.7"/><circle cx="6.6" cy="17.6" r="2.4"/><circle cx="16.6" cy="15.3" r="2.4"/><path d="M9 9.3l10-2.3" stroke-opacity=".5"/>'),
   widgets: S('<rect x="3.2" y="3.2" width="7.4" height="7.4" rx="2"/><rect x="13.4" y="3.2" width="7.4" height="7.4" rx="2"/><rect x="3.2" y="13.4" width="7.4" height="7.4" rx="2"/><rect x="13.4" y="13.4" width="7.4" height="7.4" rx="2"/><path d="M6.9 6.9h.1M17.1 6.9h.1M6.9 17.1h.1M17.1 17.1h.1" stroke-width="2.4"/>'),
   spaces: S('<rect x=\"3\" y=\"3.5\" width=\"8\" height=\"7\" rx=\"1.7\"/><rect x=\"13\" y=\"3.5\" width=\"8\" height=\"7\" rx=\"1.7\"/><rect x=\"3\" y=\"13.5\" width=\"8\" height=\"7\" rx=\"1.7\"/><rect x=\"13\" y=\"13.5\" width=\"8\" height=\"7\" rx=\"1.7\"/><path d=\"M7 7h.1M17 7h.1M7 17h.1M17 17h.1\" stroke-width=\"2.2\"/>')
 };
@@ -71,27 +72,54 @@ export function monogramDataUrl(label = '', seed = '') {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-function detectDarkFavicon(img, wrap) {
+// Returns true for dark, colourless icons (e.g. a black logo) that would vanish
+// on a dark background, false for everything else, and null when the pixels
+// can't be read (cross-origin favicons taint the canvas).
+function isDarkMonochromeFavicon(img) {
   try {
     const canvas = document.createElement('canvas');
     canvas.width = 24;
     canvas.height = 24;
-    const ctx = canvas.getContext('2d');
-    if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') return;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') return null;
     ctx.drawImage(img, 0, 0, 24, 24);
     const data = ctx.getImageData(0, 0, 24, 24).data;
     let luminance = 0;
     let count = 0;
+    let colorful = 0;
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] < 24) continue;
-      luminance += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      luminance += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (Math.max(r, g, b) - Math.min(r, g, b) > 40) colorful += 1;
       count += 1;
     }
-    if (count && luminance / count < 92) wrap.classList.add('is-dark-favicon');
-    else wrap.classList.remove('is-dark-favicon');
+    if (!count) return false;
+    // Saturated brand colours (YouTube red, etc.) have a low luminance but
+    // must keep their colour — only neutral, dark icons get turned white.
+    return luminance / count < 92 && colorful / count < 0.12;
   } catch {
-    
+    return null;
   }
+}
+
+function detectDarkFavicon(img, wrap, probeUrl = '') {
+  const apply = (dark) => wrap.classList.toggle('is-dark-favicon', dark === true);
+  const result = isDarkMonochromeFavicon(img);
+  if (result !== null || !probeUrl || probeUrl === img.currentSrc || probeUrl === img.src) {
+    apply(result);
+    return;
+  }
+  // The visible icon came from an open tab (cross-origin). Classify the
+  // browser's cached copy instead so the icon looks the same whether or not
+  // the site is currently open.
+  const probe = new Image();
+  probe.decoding = 'async';
+  probe.onload = () => apply(isDarkMonochromeFavicon(probe));
+  probe.onerror = () => apply(false);
+  probe.src = probeUrl;
 }
 
 export function appIcon(item = {}, size = 56) {
@@ -130,7 +158,7 @@ export function appIcon(item = {}, size = 56) {
   img.addEventListener('error', next);
   img.addEventListener('load', () => {
     wrap.classList.add('has-favicon');
-    detectDarkFavicon(img, wrap);
+    detectDarkFavicon(img, wrap, local || '');
   });
   wrap.append(img);
   next();

@@ -206,12 +206,18 @@ export const api = {
     try {
       return await invoke(chromeApi.storage.local, 'set', object);
     } catch (error) {
+      // After the extension was reloaded, an old Hush tab can't save any more;
+      // that's expected and not worth a warning.
+      if (/context invalidated/i.test(String(error?.message || error))) return;
       console.warn('Hush: Einstellungen konnten nicht gespeichert werden.', error);
     }
   },
 
   faviconUrl(url, size = 128) {
     if (!IS_EXTENSION || !chromeApi.runtime?.getURL) return null;
+    // Only Hush's own pages may use the browser's favicon cache. On a website
+    // (web dock) it would be a blocked request for an extension file.
+    if (globalThis.location?.protocol !== 'chrome-extension:') return null;
     const clean = safeUrl(url);
     if (!clean) return null;
     try {

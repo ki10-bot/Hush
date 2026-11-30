@@ -7,13 +7,24 @@ import {
 } from './util.js';
 import {
   applyTheme, initClock, initAmbient, showContextMenu, hideContextMenu,
-  showDockTooltip, hideDockTooltip, bounce
+  showDockTooltip, hideDockTooltip, bounce, prefersReducedMotion
 } from './ui.js';
 import { startI18n, t, locale } from './i18n.js';
+import { createPlayerClient, playerView } from './player/client.js';
+import { createPlayerPanel, PLAYER_ICONS } from './player/panel.js';
+import { createMusicVisuals, VISUAL_MODES } from './player/visuals.js';
+import { createAudioFeed } from './player/audio-feed.js';
+import { createFxStore } from './player/fx.js';
+import { createMusicWidgets, musicWidgetMarkup, sanitizeMusicWidgetData, MUSIC_WIDGET_SIZE, MUSIC_WIDGET_SIMPLE_SIZE, MUSIC_WIDGET_MIN } from './player/widget.js';
+import { createRecentStore } from './player/recent.js';
+import { createGlassClock, sanitizeClockStyle, CLOCK_STYLE_DEFAULTS, CLOCK_STRETCH_MAX as GLASS_STRETCH_MAX } from './clock-glass.js';
+import { publishWebDock, readWebDockPrefs, writeWebDockPrefs, onWebDockPrefsChange } from './webdock/bridge.js';
 
-const GRID_MARGIN_X = 34;
-const GRID_MARGIN_Y = 96;
-const GRID_BOTTOM = 118;
+// Free space kept around the icon grid. Only the edge that holds the dock
+// needs room for it; the other edges stay close to the screen border so icons
+// can sit right at the top like on a real desktop.
+const GRID_EDGE = 22;
+const GRID_DOCK_EDGE = { top: 104, bottom: 118, left: 112, right: 112 };
 const GRID_SIZE_MIN = 80;
 const GRID_SIZE_MAX = 180;
 const GRID_SIZE_DEFAULT = 104;
@@ -32,6 +43,26 @@ const CLIENT_ID = uid('hush-client');
 let settingsRevision = 0;
 let windowZCounter = 300;
 let activeWindowId = null;
+
+const CLOCK_STYLES = Object.freeze(['classic', 'iphone', 'vertical']);
+// Vertical clock: hours on the first line, minutes right below.
+// stack = both lines alike, seconds as a third small line;
+// outline = filled hours, outlined minutes, seconds beside the minutes;
+// rail = left-aligned, with a thin bar that fills up with the seconds.
+const CLOCK_VERTICAL_VARIANTS = Object.freeze(['stack', 'outline', 'rail']);
+
+// Hush windows on websites: the web dock shows newtab.html?embed=<app> in a
+// see-through frame over the page. Then only that window is shown – no
+// wallpaper, desktop, dock or clock – and closing it closes the frame.
+const EMBED_APPS = Object.freeze(['finder', 'settings', 'widgets', 'spaces']);
+const EMBED_APP = (() => {
+  try {
+    const app = new URLSearchParams(location.search).get('embed') || '';
+    return EMBED_APPS.includes(app) && window.top !== window ? app : '';
+  } catch {
+    return '';
+  }
+})();
 
 const DEFAULT_SETTINGS = {
   animations: true,
@@ -52,8 +83,15 @@ const DEFAULT_SETTINGS = {
   clockX: 0.5,
   clockY: 0.035,
   clockScale: 1,
+  clockStyle: 'classic',
+  clockVertical: 'stack',
+  clockWeight: CLOCK_STYLE_DEFAULTS.weight,
+  clockMaterial: CLOCK_STYLE_DEFAULTS.material,
+  clockTransparency: 15,
+  clockStretch: CLOCK_STYLE_DEFAULTS.stretch,
   gridSize: GRID_SIZE_DEFAULT,
   gridEnabled: true,
+  widgetGrid: false,
   iconSize: ICON_SIZE_DEFAULT,
   wallpaperVideoSource: null,
   wallpaperVideoUrl: null,
@@ -64,7 +102,7 @@ const DEFAULT_SETTINGS = {
   dockAutoHide: false,
   dockStyle: 'island',
   dockAlign: 'center',
-  dockAlpha: 62,
+  dockTransparency: 38,
   dockBlur: 18,
   dockRadius: 22,
   searchShortcut: DEFAULT_SEARCH_SHORTCUT,
@@ -76,7 +114,9 @@ const DEFAULT_SETTINGS = {
   wallpaperPackOnReload: true,
   wallpaperIndexByTheme: {},
   widgetsEnabled: true,
-  settingsVersion: 12
+  playerEnabled: true,
+  playerVisuals: 'horizon',
+  settingsVersion: 14
 };
 
 const FONT_STACKS = {
@@ -96,17 +136,22 @@ const FONT_STACKS = {
   cormorant: "'Cormorant Garamond', 'Times New Roman', serif",
   playfair: "'Playfair Display', Georgia, serif",
   bodoni: "'Bodoni Moda', 'Times New Roman', serif",
+  apple: "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif",
+  manrope: "'Manrope', 'Inter', 'Segoe UI', sans-serif",
   custom: "'HushCustom', 'Orbitron', 'SF Mono', ui-monospace, monospace"
 };
 
 const FONT_STYLES = Object.freeze({ cormorant: 'italic', playfair: 'italic', bodoni: 'italic' });
+// Calm fonts read best light and a little tighter than the display faces.
+const FONT_WEIGHTS = Object.freeze({ apple: 300, manrope: 300 });
+const FONT_TRACKING = Object.freeze({ apple: '.10em', manrope: '.12em' });
 const DOCK_SIDES = Object.freeze(['bottom', 'top', 'left', 'right']);
 const CLOCK_SCALE_MIN = 0.6;
 const CLOCK_SCALE_MAX = 4;
 const DOCK_STYLES = Object.freeze(['island', 'win10', 'win11']);
 const DOCK_ALIGNS = Object.freeze(['left', 'center', 'right']);
 const WALLPAPER_PACK_PREFIX = 'wallpaper-pack:';
-const WALLPAPER_PACK_FADE_MS = 450;
+const WALLPAPER_PACK_FADE_MS = 1400;
 const WALLPAPER_PACK_MAX_FILES = 200;
 const SHORTCUT_MODIFIER_ORDER = Object.freeze(['Ctrl', 'Alt', 'Shift', 'Meta']);
 const SHORTCUT_MODIFIER_ALIASES = Object.freeze({
@@ -338,29 +383,80 @@ const BUILTIN_ITEMS = {
   'app:finder': { id: 'app:finder', kind: 'app', app: 'finder', title: 'Ablage' },
   'app:settings': { id: 'app:settings', kind: 'app', app: 'settings', title: 'Darstellung' },
   'app:widgets': { id: 'app:widgets', kind: 'app', app: 'widgets', title: 'Widgets' },
-  'app:spaces': { id: 'app:spaces', kind: 'app', app: 'spaces', title: 'Spaces' }
+  'app:spaces': { id: 'app:spaces', kind: 'app', app: 'spaces', title: 'Spaces' },
+  'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.1.3';
+const APP_VERSION = '3.0.0';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
 
-const WIDGET_TYPES = Object.freeze(['note', 'tasks', 'timer', 'calendar', 'worldclock']);
+const WIDGET_TYPES = Object.freeze(['music', 'note', 'tasks', 'timer', 'calendar', 'worldclock']);
 const WIDGET_ICONS = Object.freeze({
-  note: 'copy', tasks: 'check', timer: 'clock', calendar: 'grid', worldclock: 'clock'
+  music: 'player', note: 'copy', tasks: 'check', timer: 'clock', calendar: 'grid', worldclock: 'clock'
 });
 const WIDGET_MIN_W = 190;
 const WIDGET_MIN_H = 132;
 const WIDGET_MAX_W = 520;
 const WIDGET_MAX_H = 460;
-const WIDGET_DEFAULT_SIZES = Object.freeze({
-  note: { w: 260, h: 190 },
-  tasks: { w: 280, h: 220 },
-  timer: { w: 260, h: 190 },
-  calendar: { w: 260, h: 230 },
-  worldclock: { w: 250, h: 190 }
+const WIDGET_MIN_SIZES = Object.freeze({
+  timer: { w: 200, h: 220 },
+  calendar: { w: 220, h: 220 },
+  tasks: { w: 220, h: 180 }
 });
+// Music widgets come in two looks with different minimum sizes.
+const musicMode = (data) => (data?.mode === 'simple' ? 'simple' : 'vinyl');
+// Every widget also comes in a calm, colourless "simple" look.
+const isSimpleWidget = (type, data) => (type === 'music' ? musicMode(data) === 'simple' : data?.look === 'simple');
+const WIDGET_SIMPLE_MIN_SIZES = Object.freeze({
+  timer: { w: 190, h: 150 },
+  calendar: { w: 200, h: 200 },
+  tasks: { w: 200, h: 150 },
+  worldclock: { w: 190, h: 120 }
+});
+const widgetMinSize = (type, data) => (type === 'music'
+  ? MUSIC_WIDGET_MIN[musicMode(data)]
+  : (isSimpleWidget(type, data) ? WIDGET_SIMPLE_MIN_SIZES[type] : WIDGET_MIN_SIZES[type]) || { w: WIDGET_MIN_W, h: WIDGET_MIN_H });
+const widgetMinW = (type, data) => widgetMinSize(type, data).w;
+const widgetMinH = (type, data) => widgetMinSize(type, data).h;
+const WIDGET_DEFAULT_SIZES = Object.freeze({
+  music: MUSIC_WIDGET_SIZE,
+  note: { w: 270, h: 220 },
+  tasks: { w: 290, h: 270 },
+  timer: { w: 250, h: 290 },
+  calendar: { w: 280, h: 280 },
+  worldclock: { w: 320, h: 168 }
+});
+const WIDGET_SIMPLE_SIZES = Object.freeze({
+  note: { w: 240, h: 190 },
+  tasks: { w: 260, h: 220 },
+  timer: { w: 230, h: 176 },
+  calendar: { w: 250, h: 246 },
+  worldclock: { w: 240, h: 140 }
+});
+const widgetDefaultSize = (type, data) => {
+  if (type === 'music') return musicMode(data) === 'simple' ? MUSIC_WIDGET_SIMPLE_SIZE : MUSIC_WIDGET_SIZE;
+  if (isSimpleWidget(type, data)) return WIDGET_SIMPLE_SIZES[type] || WIDGET_SIMPLE_SIZES.note;
+  return WIDGET_DEFAULT_SIZES[type] || WIDGET_DEFAULT_SIZES.note;
+};
+// The widget gallery in the settings: every kind of widget, music in both looks.
+// New widgets use the simple look unless the full one is picked on purpose,
+// so the simple version comes first.
+const WIDGET_GALLERY = Object.freeze([
+  { type: 'music', mode: 'simple', label: 'Musik', hint: 'Einfach' },
+  { type: 'music', mode: 'vinyl', label: 'Musik', hint: 'Plattenspieler' },
+  { type: 'note', mode: 'simple', label: 'Notiz', hint: 'Einfach' },
+  { type: 'note', mode: 'full', label: 'Notiz', hint: 'Gedanken & Ideen' },
+  { type: 'tasks', mode: 'simple', label: 'Aufgaben', hint: 'Einfach' },
+  { type: 'tasks', mode: 'full', label: 'Aufgaben', hint: 'Zum Abhaken' },
+  { type: 'timer', mode: 'simple', label: 'Timer', hint: 'Einfach' },
+  { type: 'timer', mode: 'full', label: 'Timer', hint: 'Fokus-Zeit' },
+  { type: 'calendar', mode: 'simple', label: 'Kalender', hint: 'Einfach' },
+  { type: 'calendar', mode: 'full', label: 'Kalender', hint: 'Monatsansicht' },
+  { type: 'worldclock', mode: 'simple', label: 'Weltuhr', hint: 'Digital' },
+  { type: 'worldclock', mode: 'full', label: 'Weltuhr', hint: 'Zifferblatt' }
+]);
 const WIDGET_TIMEZONES = Object.freeze([
   'Europe/Paris', 'Europe/Berlin', 'Europe/Moscow', 'Europe/London', 'UTC',
   'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Tokyo', 'Australia/Sydney'
@@ -381,6 +477,7 @@ let wallpaperPackToken = 0;
 let wallpaperPackBusy = false;
 let wallpaperPackObjectUrl = null;
 let wallpaperFadeToken = 0;
+let currentWallpaperSrc = '';
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -446,7 +543,9 @@ const drag = {
   raf: 0,
   drop: '',
   hotEl: null,
-  ghostToken: ''
+  ghostToken: '',
+  // Other selected desktop icons that travel with the dragged one.
+  group: []
 };
 
 let persistTimer = 0;
@@ -565,8 +664,9 @@ function iconBoxWidth() {
   return Math.round(numberOr(state.settings.iconSize, ICON_SIZE_DEFAULT) + 32);
 }
 
+// Icon plus a two-line name. The grid cell is square and at least this tall.
 function iconBoxHeight() {
-  return Math.round(numberOr(state.settings.iconSize, ICON_SIZE_DEFAULT) + 120);
+  return Math.round(numberOr(state.settings.iconSize, ICON_SIZE_DEFAULT) + 44);
 }
 
 function videoStatusText() {
@@ -691,7 +791,28 @@ function isWallpaperPackFile(file) {
   return /^image\//i.test(type) || /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(name);
 }
 
-function setWallpaperImage(src, animate = false) {
+// Loads and decodes an image before it is shown, so a cross-fade never starts
+// with an empty layer.
+function preloadWallpaper(src) {
+  return new Promise((resolve) => {
+    if (typeof Image !== 'function') { resolve(false); return; }
+    const img = new Image();
+    let done = false;
+    const end = (ok) => { if (!done) { done = true; resolve(ok); } };
+    img.onload = () => {
+      if (typeof img.decode === 'function') img.decode().then(() => end(true), () => end(true));
+      else end(true);
+    };
+    img.onerror = () => end(false);
+    setTimeout(() => end(false), 5000);
+    img.src = src;
+  });
+}
+
+// A real cross-fade: the old picture stays fully visible while the new one
+// fades in on top of it; then the new one takes the base layer's place
+// without a visible step.
+async function setWallpaperImage(src, animate = false) {
   const base = refs.wallpaper;
   const next = refs.wallpaperNext;
   if (!base || !next) return;
@@ -699,29 +820,44 @@ function setWallpaperImage(src, animate = false) {
   clearTimeout(wallpaperPackFadeTimer);
   const resolved = src || themeWallpaperFallback();
   if (!resolved) return;
+  currentWallpaperSrc = resolved;
   const image = `url("${resolved}")`;
-  document.documentElement.style.setProperty('--wallpaper-fallback', image);
   const finish = () => {
     if (token !== wallpaperFadeToken) return;
+    document.documentElement.style.setProperty('--wallpaper-fallback', image);
     base.style.backgroundImage = image;
     base.classList.remove('is-fading-out');
-    next.classList.remove('is-visible');
-    next.style.backgroundImage = image;
+    // Hide the top layer only once the base shows the same picture.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (token !== wallpaperFadeToken) return;
+      next.classList.add('is-instant');
+      next.classList.remove('is-visible');
+      void next.offsetWidth;
+      next.classList.remove('is-instant');
+    }));
   };
-  if (!animate || document.body.classList.contains('reduced-motion')) {
-    finish();
+  if (!animate || document.body.classList.contains('reduced-motion') || !motionAllowed()) {
+    next.classList.add('is-instant');
+    next.classList.remove('is-visible');
+    document.documentElement.style.setProperty('--wallpaper-fallback', image);
+    base.style.backgroundImage = image;
+    base.classList.remove('is-fading-out');
+    void next.offsetWidth;
+    next.classList.remove('is-instant');
     return;
   }
-  next.style.backgroundImage = image;
+  await preloadWallpaper(resolved);
+  if (token !== wallpaperFadeToken) return;
+  next.classList.add('is-instant');
   next.classList.remove('is-visible');
-  base.classList.remove('is-fading-out');
+  next.style.backgroundImage = image;
   void next.offsetWidth;
+  next.classList.remove('is-instant');
   requestAnimationFrame(() => {
     if (token !== wallpaperFadeToken) return;
-    base.classList.add('is-fading-out');
     next.classList.add('is-visible');
   });
-  wallpaperPackFadeTimer = setTimeout(finish, WALLPAPER_PACK_FADE_MS + 40);
+  wallpaperPackFadeTimer = setTimeout(finish, WALLPAPER_PACK_FADE_MS + 80);
 }
 
 function scheduleWallpaperPack() {
@@ -774,15 +910,18 @@ async function applyWallpaperPack(options = {}) {
     syncSettingsUI();
   }
   let src = '';
+  // The old picture is still on screen during the cross-fade: free it after.
+  const retire = (url) => {
+    if (!url) return;
+    setTimeout(() => { if (url !== wallpaperPackObjectUrl) URL.revokeObjectURL?.(url); }, WALLPAPER_PACK_FADE_MS + 1500);
+  };
   if (typeof source === 'string') {
-    if (wallpaperPackObjectUrl) {
-      URL.revokeObjectURL?.(wallpaperPackObjectUrl);
-      wallpaperPackObjectUrl = null;
-    }
+    retire(wallpaperPackObjectUrl);
+    wallpaperPackObjectUrl = null;
     src = source;
   } else if (source && globalThis.URL?.createObjectURL) {
     const nextUrl = URL.createObjectURL(source);
-    if (wallpaperPackObjectUrl && wallpaperPackObjectUrl !== nextUrl) URL.revokeObjectURL?.(wallpaperPackObjectUrl);
+    if (wallpaperPackObjectUrl && wallpaperPackObjectUrl !== nextUrl) retire(wallpaperPackObjectUrl);
     wallpaperPackObjectUrl = nextUrl;
     src = nextUrl;
   }
@@ -958,29 +1097,62 @@ async function clearWallpaperVideo(silent = false) {
 function effectiveDockSide() {
   return DOCK_SIDES.includes(state.settings.dockSide) ? state.settings.dockSide : 'bottom';
 }
-function syncDockVisibility() {
-  if (!state.settings.dockAutoHide || state.displayEditor.open || drag.active || drag.pending) {
-    document.body.classList.add('dock-visible');
+const DOCK_REVEAL_EDGE = 64;
+const DOCK_KEEP_MARGIN = 48;
+const DOCK_HIDE_DELAY = 320;
+let dockHideTimer = 0;
+
+function showDock() {
+  clearTimeout(dockHideTimer);
+  dockHideTimer = 0;
+  document.body.classList.add('dock-visible');
+}
+
+function hideDock(immediate = false) {
+  if (immediate) {
+    clearTimeout(dockHideTimer);
+    dockHideTimer = 0;
+    document.body.classList.remove('dock-visible');
     return;
   }
-  document.body.classList.remove('dock-visible');
+  if (dockHideTimer || !document.body.classList.contains('dock-visible')) return;
+  dockHideTimer = setTimeout(() => {
+    dockHideTimer = 0;
+    document.body.classList.remove('dock-visible');
+  }, DOCK_HIDE_DELAY);
 }
+
+function syncDockVisibility() {
+  if (!state.settings.dockAutoHide || state.displayEditor.open || drag.active || drag.pending || player.panel?.isOpen()) {
+    showDock();
+    return;
+  }
+  hideDock(true);
+}
+
 function onDockEdgeMove(event) {
   if (!state.settings.dockAutoHide) return;
-  if (state.displayEditor.open || drag.active || drag.pending) {
-    document.body.classList.add('dock-visible');
+  if (state.displayEditor.open || drag.active || drag.pending || player.panel?.isOpen()) {
+    showDock();
     return;
   }
   const side = document.documentElement.dataset.dockSide || 'bottom';
-  const edge = 24;
   const x = Number(event.clientX) || 0;
   const y = Number(event.clientY) || 0;
-  const near = side === 'top' ? y <= edge
-    : side === 'bottom' ? y >= window.innerHeight - edge
-      : side === 'left' ? x <= edge
-        : x >= window.innerWidth - edge;
-  const overDock = event.target instanceof Element && refs.dockWrap?.contains(event.target);
-  document.body.classList.toggle('dock-visible', near || overDock);
+  const near = side === 'top' ? y <= DOCK_REVEAL_EDGE
+    : side === 'bottom' ? y >= window.innerHeight - DOCK_REVEAL_EDGE
+      : side === 'left' ? x <= DOCK_REVEAL_EDGE
+        : x >= window.innerWidth - DOCK_REVEAL_EDGE;
+  let overDock = event.target instanceof Element && !!refs.dockWrap?.contains(event.target);
+  if (!overDock && document.body.classList.contains('dock-visible') && refs.dockWrap) {
+    // Keep the dock up while the pointer is on it or just around it, so it
+    // doesn't flicker away when the cursor drifts a few pixels off.
+    const rect = refs.dockWrap.getBoundingClientRect();
+    overDock = x >= rect.left - DOCK_KEEP_MARGIN && x <= rect.right + DOCK_KEEP_MARGIN
+      && y >= rect.top - DOCK_KEEP_MARGIN && y <= rect.bottom + DOCK_KEEP_MARGIN;
+  }
+  if (near || overDock) showDock();
+  else hideDock();
 }
 
 function safeTitle(value, fallback) {
@@ -1010,6 +1182,7 @@ function withFavicon(item) {
 }
 
 function sanitizeSettings(raw = {}) {
+  const glassStyle = sanitizeClockStyle({ weight: raw.clockWeight, material: raw.clockMaterial, stretch: raw.clockStretch });
   const wallpaper = typeof raw.wallpaper === 'string' && raw.wallpaper.startsWith('data:image/')
     ? raw.wallpaper
     : null;
@@ -1057,8 +1230,15 @@ function sanitizeSettings(raw = {}) {
     clockX: clamp(numberOr(raw.clockX, 0.5), 0.03, 0.97),
     clockY: clamp(numberOr(raw.clockY, 0.035), 0.02, 0.9),
     clockScale: clamp(numberOr(raw.clockScale, 1), CLOCK_SCALE_MIN, CLOCK_SCALE_MAX),
+    clockStyle: CLOCK_STYLES.includes(raw.clockStyle) ? raw.clockStyle : 'classic',
+    clockVertical: CLOCK_VERTICAL_VARIANTS.includes(raw.clockVertical) ? raw.clockVertical : 'stack',
+    clockWeight: glassStyle.weight,
+    clockMaterial: glassStyle.material,
+    clockTransparency: Math.round(clamp(numberOr(raw.clockTransparency, 15), 0, 85)),
+    clockStretch: glassStyle.stretch,
     gridSize,
     gridEnabled: raw.gridEnabled !== false,
+    widgetGrid: raw.widgetGrid === true,
     iconSize,
     wallpaperVideoSource,
     wallpaperVideoUrl,
@@ -1069,7 +1249,7 @@ function sanitizeSettings(raw = {}) {
     dockAutoHide: raw.dockAutoHide === true,
     dockStyle: DOCK_STYLES.includes(legacyDockStyle) ? legacyDockStyle : 'island',
     dockAlign: DOCK_ALIGNS.includes(raw.dockAlign) ? raw.dockAlign : 'center',
-    dockAlpha: Math.round(clamp(numberOr(raw.dockAlpha, 62), 20, 95)),
+    dockTransparency: dockTransparencyFrom(raw),
     dockBlur: Math.round(clamp(numberOr(raw.dockBlur, 18), 0, 40)),
     dockRadius: Math.round(clamp(numberOr(raw.dockRadius, 22), 0, 34)),
     searchShortcut: sanitizeSearchShortcut(raw.searchShortcut),
@@ -1081,7 +1261,9 @@ function sanitizeSettings(raw = {}) {
     wallpaperIndexByTheme: raw.wallpaperIndexByTheme && typeof raw.wallpaperIndexByTheme === 'object' ? raw.wallpaperIndexByTheme : {},
     wallpaperPackActive: raw.wallpaperPackActive === true && wallpaperPackCount > 0,
     widgetsEnabled: raw.widgetsEnabled !== false,
-    settingsVersion: 12
+    playerEnabled: raw.playerEnabled !== false,
+    playerVisuals: VISUAL_MODES.includes(raw.playerVisuals) ? raw.playerVisuals : 'horizon',
+    settingsVersion: 14
   };
 }
 
@@ -1219,9 +1401,11 @@ function syncSettingsUI() {
   const percent = Math.round(state.settings.clockScale * 100);
   refs.setClockScale.value = String(percent);
   refs.setClockScaleValue.textContent = `${percent} %`;
+  syncClockStyleUI();
   refs.setGridSize.value = String(state.settings.gridSize);
   refs.setGridSizeValue.textContent = `${state.settings.gridSize} px`;
   refs.setGridEnabled.checked = state.settings.gridEnabled;
+  if (refs.setWidgetGrid) refs.setWidgetGrid.checked = state.settings.widgetGrid;
   refs.setIconSize.value = String(state.settings.iconSize);
   refs.setIconSizeValue.textContent = `${state.settings.iconSize} px`;
   refs.setWallpaperVideoUrl.value = state.settings.wallpaperVideoSource === 'url'
@@ -1237,8 +1421,8 @@ function syncSettingsUI() {
   refs.setDockStyle.value = state.settings.dockStyle;
   refs.setDockSide.value = state.settings.dockSide;
   refs.setDockAlign.value = state.settings.dockAlign;
-  refs.setDockAlpha.value = String(state.settings.dockAlpha);
-  refs.setDockAlphaValue.textContent = `${state.settings.dockAlpha} %`;
+  refs.setDockTransparency.value = String(state.settings.dockTransparency);
+  refs.setDockTransparencyValue.textContent = `${state.settings.dockTransparency} %`;
   refs.setDockBlur.value = String(state.settings.dockBlur);
   refs.setDockBlurValue.textContent = `${state.settings.dockBlur} px`;
   refs.setDockRadius.value = String(state.settings.dockRadius);
@@ -1254,6 +1438,7 @@ function syncSettingsUI() {
   syncWidgetsPane();
   renderSpacesPane();
   updateSearchShortcutUI();
+  syncPlayerSettingsUI();
 }
 
 function ensureCustomFontFace(dataUrl) {
@@ -1274,8 +1459,27 @@ function applyFont() {
   const stack = FONT_STACKS[state.settings.font] || FONT_STACKS.orbitron;
   document.documentElement.style.setProperty('--font-display', stack);
   document.documentElement.style.setProperty('--font-style', FONT_STYLES[state.settings.font] || 'normal');
+  document.documentElement.style.setProperty('--font-weight-display', String(FONT_WEIGHTS[state.settings.font] || 700));
+  document.documentElement.style.setProperty('--font-tracking', FONT_TRACKING[state.settings.font] || '.16em');
   if (state.settings.font === 'custom' && state.settings.customFont) ensureCustomFontFace(state.settings.customFont);
   else document.getElementById('hushCustomFont')?.remove();
+}
+
+// The Dock slider is labelled "Transparenz": higher means more see-through.
+// Up to 2.4.1 it stored the opposite (dockAlpha = opacity 20–95 %), so moving
+// it to "maximum" made the Dock almost opaque. Old values are carried over
+// by what the slider showed: the untouched default keeps its look (62 % →
+// 38 % transparency), any other position is taken as the wanted transparency.
+const DOCK_TRANSPARENCY_MAX = 95;
+function dockTransparencyFrom(raw) {
+  if (Number.isFinite(Number(raw?.dockTransparency))) {
+    return Math.round(clamp(Number(raw.dockTransparency), 0, DOCK_TRANSPARENCY_MAX));
+  }
+  if (Number.isFinite(Number(raw?.dockAlpha))) {
+    const old = Math.round(Number(raw.dockAlpha));
+    return old === 62 ? 38 : Math.round(clamp(old, 0, DOCK_TRANSPARENCY_MAX));
+  }
+  return 38;
 }
 
 function applyLayout() {
@@ -1288,12 +1492,13 @@ function applyLayout() {
   root.style.setProperty('--clock-x', String(state.settings.clockX));
   root.style.setProperty('--clock-y', String(state.settings.clockY));
   root.style.setProperty('--clock-scale', String(state.settings.clockScale));
+  root.dataset.clockStyle = state.settings.clockStyle;
   root.style.setProperty('--grid-size', `${state.settings.gridSize}px`);
   root.style.setProperty('--desktop-icon-size', `${state.settings.iconSize}px`);
   root.style.setProperty('--clock-color', state.settings.clockColor);
   const [r, g, b] = hexToRgb(state.settings.dockColor);
   root.style.setProperty('--dock-rgb', `${r}, ${g}, ${b}`);
-  root.style.setProperty('--dock-alpha', (state.settings.dockAlpha / 100).toFixed(2));
+  root.style.setProperty('--dock-alpha', ((100 - state.settings.dockTransparency) / 100).toFixed(2));
   root.style.setProperty('--dock-blur', `${state.settings.dockBlur}px`);
   root.style.setProperty('--dock-radius', `${state.settings.dockRadius}px`);
   document.body.classList.toggle('dock-autohide', state.settings.dockAutoHide);
@@ -1324,12 +1529,16 @@ function updateSettings(patch) {
   if ('explorerView' in patch && state.explorer.open) renderExplorer({ preserveSearch: true });
   if ('language' in patch && state.explorer.open) renderExplorer({ preserveSearch: true });
   if ('language' in patch && state.spotlight.open) renderSpotlightResults();
-  if ('iconSize' in patch || 'gridSize' in patch || 'gridEnabled' in patch || 'clockX' in patch || 'clockY' in patch || 'clockScale' in patch) renderDesktop(false);
+  if ('iconSize' in patch || 'gridSize' in patch || 'gridEnabled' in patch || 'dockSide' in patch || 'clockX' in patch || 'clockY' in patch || 'clockScale' in patch) renderDesktop(false);
   if ('wallpaperVideoSource' in patch || 'wallpaperVideoUrl' in patch) applyWallpaperVideo();
   if (['theme', 'wallpaper', 'wallpaperPackActive', 'wallpaperPackCount', 'wallpaperPackIndex', 'wallpaperPackTimer', 'wallpaperPackOnReload'].some((key) => key in patch)) {
     applyWallpaperPack({ animate: 'theme' in patch || 'wallpaper' in patch || 'wallpaperPackActive' in patch });
   }
   if ('widgetsEnabled' in patch) renderWidgets();
+  else if ('widgetGrid' in patch || (state.settings.widgetGrid && ['gridSize', 'iconSize', 'dockSide'].some((key) => key in patch))) glideWidgetsToGrid();
+  if ('playerEnabled' in patch) onPlayerEnabledChange();
+  if ('playerVisuals' in patch || 'animations' in patch) syncMusicVisuals();
+  scheduleWebDockPublish();
   if (state.displayEditor.open) {
     updateEditorDockButtons();
     requestAnimationFrame(() => { positionEditorHandles(); positionEditorBar(); });
@@ -1515,25 +1724,37 @@ const scheduleRefresh = debounce(() => {
     state.pendingRefresh = true;
     return;
   }
-  refreshData().catch((error) => console.warn('Hush: Aktualisierung fehlgeschlagen.', error));
+  refreshData().catch((error) => {
+    // An old Hush tab after the extension was reloaded: nothing to report.
+    if (!/context invalidated/i.test(String(error?.message || error))) console.warn('Hush: Aktualisierung fehlgeschlagen.', error);
+  });
 }, 500);
 
 
 
+function gridInsets() {
+  const side = DOCK_SIDES.includes(state.settings.dockSide) ? state.settings.dockSide : 'bottom';
+  const edge = (name) => (side === name ? GRID_DOCK_EDGE[name] : GRID_EDGE);
+  return { top: edge('top'), bottom: edge('bottom'), left: edge('left'), right: edge('right') };
+}
+
 function gridMetrics() {
   const rect = refs.desktopSurface.getBoundingClientRect();
   const requested = clamp(numberOr(state.settings.gridSize, GRID_SIZE_DEFAULT), GRID_SIZE_MIN, GRID_SIZE_MAX);
-  const cellW = Math.max(requested, iconBoxWidth() + 8);
-  const cellH = Math.max(Math.round(cellW * 1.02), iconBoxHeight() + 8);
-  const cols = Math.max(1, Math.floor((rect.width - GRID_MARGIN_X * 2) / cellW));
-  const rows = Math.max(1, Math.floor((rect.height - GRID_MARGIN_Y - GRID_BOTTOM) / cellH));
-  return { cols, rows, cellW, cellH, width: rect.width, height: rect.height };
+  // Square cells: the same distance across and down ("Rastergröße").
+  const cell = Math.round(Math.max(requested, iconBoxWidth() + 8, iconBoxHeight()));
+  const cellW = cell;
+  const cellH = cell;
+  const inset = gridInsets();
+  const cols = Math.max(1, Math.floor((rect.width - inset.left - inset.right) / cellW));
+  const rows = Math.max(1, Math.floor((rect.height - inset.top - inset.bottom) / cellH));
+  return { cols, rows, cellW, cellH, width: rect.width, height: rect.height, left: inset.left, top: inset.top };
 }
 
 function slotToPx(col, row, metrics = gridMetrics()) {
   return {
-    left: GRID_MARGIN_X + col * metrics.cellW,
-    top: GRID_MARGIN_Y + row * metrics.cellH
+    left: metrics.left + col * metrics.cellW,
+    top: metrics.top + row * metrics.cellH
   };
 }
 
@@ -1565,8 +1786,8 @@ function applyExactDesktopPosition(item, position, metrics = gridMetrics()) {
   const maxY = Math.max(0, metrics.height - iconBoxHeight());
   item.x = Math.round(clamp(numberOr(position?.x, 0), 0, maxX));
   item.y = Math.round(clamp(numberOr(position?.y, 0), 0, maxY));
-  item.col = Math.round(clamp((item.x - GRID_MARGIN_X) / metrics.cellW, 0, metrics.cols - 1));
-  item.row = Math.round(clamp((item.y - GRID_MARGIN_Y) / metrics.cellH, 0, metrics.rows - 1));
+  item.col = Math.round(clamp((item.x - metrics.left) / metrics.cellW, 0, metrics.cols - 1));
+  item.row = Math.round(clamp((item.y - metrics.top) / metrics.cellH, 0, metrics.rows - 1));
   item.freePos = true;
   item.exactPos = true;
 }
@@ -1578,15 +1799,30 @@ function indexToSlot(index, metrics = gridMetrics()) {
   };
 }
 
+/** Grid slots that lie under the clock; automatic placement skips them. */
+function clockCoveredSlot(col, row, metrics) {
+  const rect = refs.clockDisplay?.getBoundingClientRect?.();
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return false;
+  const surface = refs.desktopSurface.getBoundingClientRect();
+  const pos = slotToPx(col, row, metrics);
+  const left = surface.left + pos.left;
+  const top = surface.top + pos.top;
+  return left < rect.right && left + iconBoxWidth() > rect.left
+    && top < rect.bottom && top + iconBoxHeight() > rect.top;
+}
+
 function nextFreeSlot() {
   const metrics = gridMetrics();
   const occupied = new Set(state.desktop.map((item) => `${item.col},${item.row}`));
+  let fallback = null;
   for (let row = 0; row < metrics.rows; row += 1) {
     for (let col = 0; col < metrics.cols; col += 1) {
-      if (!occupied.has(`${col},${row}`)) return { col, row };
+      if (occupied.has(`${col},${row}`)) continue;
+      if (!clockCoveredSlot(col, row, metrics)) return { col, row };
+      fallback ||= { col, row };
     }
   }
-  return { col: metrics.cols - 1, row: metrics.rows - 1 };
+  return fallback || { col: metrics.cols - 1, row: metrics.rows - 1 };
 }
 
 function clampDesktopSlots() {
@@ -1626,7 +1862,8 @@ function makeShortcut(item, scope, slot = null, position = null) {
     : {
         kind: 'bookmark',
         title: item.title || siteName(item.url),
-        url: storedItemUrl(item.url),
+        // Pins from the web dock keep exactly the page they were made on.
+        url: item.exactUrl ? safeUrl(item.url) : storedItemUrl(item.url),
         ...(item.bookmarkId ? { bookmarkId: String(item.bookmarkId) } : {})
       };
 
@@ -1655,10 +1892,44 @@ function makeShortcut(item, scope, slot = null, position = null) {
   return shortcut;
 }
 
+function motionAllowed() {
+  return state.settings.animations !== false && !prefersReducedMotion();
+}
+
+// Where every icon is on screen right now (also mid-drag or mid-glide).
+function desktopIconRects() {
+  const rects = new Map();
+  $$('.desktop-icon', refs.desktopIcons).forEach((node) => {
+    const rect = node.getBoundingClientRect();
+    if (rect.width || rect.height) rects.set(node.dataset.id, { left: rect.left, top: rect.top });
+  });
+  return rects;
+}
+
+// Icons whose place changed glide there instead of jumping (FLIP). Uses the
+// separate `translate` property, which the icon styles leave alone.
+function glideDesktopIcons(before) {
+  if (!before?.size || !motionAllowed()) return;
+  $$('.desktop-icon', refs.desktopIcons).forEach((node) => {
+    const from = before.get(node.dataset.id);
+    if (!from || typeof node.animate !== 'function') return;
+    const rect = node.getBoundingClientRect();
+    const dx = from.left - rect.left;
+    const dy = from.top - rect.top;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 1) return;
+    node.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], {
+      duration: Math.round(clamp(300 + distance * 0.35, 320, 620)),
+      easing: 'cubic-bezier(.22, 1, .36, 1)'
+    });
+  });
+}
+
 function renderDesktop(animate = true) {
   if (!refs.desktopIcons) return;
   clampDesktopSlots();
   const metrics = gridMetrics();
+  const before = animate ? null : desktopIconRects();
   refs.desktopIcons.innerHTML = '';
 
   state.desktop.forEach((item, index) => {
@@ -1682,6 +1953,7 @@ function renderDesktop(animate = true) {
     node.append(el('div', 'desktop-icon__label', item.title));
     refs.desktopIcons.append(node);
   });
+  glideDesktopIcons(before);
 }
 
 function addToDesktop(item, options = {}) {
@@ -1719,6 +1991,7 @@ function removeFromDesktop(id, options = {}) {
   const index = state.desktop.findIndex((item) => item.id === id);
   if (index < 0) return;
   const removed = state.desktop.splice(index, 1)[0];
+  desktopSelection.delete(id);
   persistNow();
   renderDesktop(false);
 }
@@ -1843,29 +2116,12 @@ function isRunning(item) {
   });
 }
 
-function findTabForUrl(url) {
-  let target;
-  try { target = new URL(normalizeUrl(url)); } catch { return null; }
-  const candidates = [];
-  for (const tab of state.tabs) {
-    try {
-      const parsed = new URL(tab.url);
-      candidates.push({ tab, parsed });
-    } catch {  }
-  }
-  const exact = candidates.find(({ parsed }) => normalizeUrl(parsed.href) === normalizeUrl(target.href));
-  if (exact) return exact.tab;
-  const sameHost = candidates
-    .filter(({ parsed }) => parsed.hostname.replace(/^www\./, '') === target.hostname.replace(/^www\./, ''))
-    .sort((a, b) => (b.tab.lastAccessed || 0) - (a.tab.lastAccessed || 0));
-  return sameHost[0]?.tab || null;
-}
-
 function dockItemLabel(item) {
   if (item.app === 'finder') return 'Ablage · Lesezeichen';
   if (item.app === 'settings') return 'Darstellung · Einstellungen';
   if (item.app === 'widgets') return 'Widgets · Desktop';
   if (item.app === 'spaces') return `${t('Hush Spaces')} · ${activeSpace()?.name || ''}`;
+  if (item.app === 'player') return playerDockLabel();
   if (item.url) return `${item.title} · ${hostOf(item.url) || t('Lesezeichen')}`;
   return `${item.title} · ${t('Ordner')}`;
 }
@@ -1880,6 +2136,7 @@ function appendDockItem(item, source, pinned, draggable, size) {
   button.dataset.tooltip = dockItemLabel(item);
   button.setAttribute('aria-label', dockItemLabel(item));
   if (item.app === 'settings') button.dataset.opensSettings = 'true';
+  if (item.app === 'player') decoratePlayerDockItem(button);
   if (pinned) button.classList.add('is-pinned');
   if (isRunning(item)) button.classList.add('is-running');
 
@@ -1891,30 +2148,25 @@ function appendDockItem(item, source, pinned, draggable, size) {
   return button;
 }
 
-function dockSeparator() {
-  refs.dock.append(el('div', 'dock-separator'));
-}
-
 function renderDock() {
   if (!refs.dock) return;
   hideDockTooltip();
   refs.dock.innerHTML = '';
 
   const recents = state.recents.slice(0, state.settings.recents);
-  const total = 3 + state.pinned.length + recents.length;
+  const total = (state.settings.playerEnabled ? 3 : 2) + state.pinned.length + recents.length;
   const size = total > 15 ? 34 : total > 12 ? 38 : total > 9 ? 42 : 46;
   refs.dock.style.setProperty('--dock-icon', `${size}px`);
 
+  // No separator lines: with even spacing the magnification flows across
+  // the whole dock without stalling at a divider.
   appendDockItem(BUILTIN_ITEMS['app:finder'], 'dock-app', false, false, size);
-  if (state.pinned.length || recents.length) dockSeparator();
-
   state.pinned.forEach((item) => appendDockItem(item, 'dock-pinned', true, true, size));
-  if (state.pinned.length && recents.length) dockSeparator();
-
   recents.forEach((item) => appendDockItem(item, 'dock-recent', false, true, size));
-  dockSeparator();
   appendDockItem(BUILTIN_ITEMS['app:settings'], 'dock-app', false, false, size);
-  appendDockItem(BUILTIN_ITEMS['app:widgets'], 'dock-app', false, false, size);
+  if (state.settings.playerEnabled) appendDockItem(BUILTIN_ITEMS['app:player'], 'dock-app', false, false, size);
+  syncPlayerDockItem();
+  scheduleWebDockPublish();
 }
 
 function lookupDockItem(button) {
@@ -1937,15 +2189,20 @@ function lookupItem(source, id) {
 
 let dockRaf = 0;
 let dockPointerX = 0;
+let dockPointerY = 0;
 
-function updateDockMagnification(x) {
+function updateDockMagnification(x, y = 0) {
   if (!state.settings.magnify) return;
   const baseSize = parseFloat(getComputedStyle(refs.dock).getPropertyValue('--dock-icon')) || 46;
+  // A dock on the left or right runs top to bottom: measure along y there.
+  const side = document.documentElement.dataset.dockSide || state.settings.dockSide || 'bottom';
+  const vertical = side === 'left' || side === 'right';
   $$('.dock-item', refs.dock).forEach((button) => {
     const rect = button.getBoundingClientRect();
-    const center = rect.left + rect.width / 2;
-    const distance = Math.abs(x - center);
-    
+    const distance = vertical
+      ? Math.abs(y - (rect.top + rect.height / 2))
+      : Math.abs(x - (rect.left + rect.width / 2));
+
     const influence = Math.exp(-Math.pow(distance / 92, 2));
     const scale = 1 + influence * 0.16;
     const lift = -6 * influence;
@@ -1968,42 +2225,475 @@ function resetDockMagnification() {
 
 
 
-function beginLaunchOverlay() {
+// ---------------------------------------------------------------------------
+// Music player
+// ---------------------------------------------------------------------------
+
+const player = { client: null, panel: null, visuals: null, view: null };
+const PLAYER_EFFECTS = Object.freeze([
+  { id: 'horizon', label: 'Horizont' },
+  { id: 'strings', label: 'Saiten' },
+  { id: 'spectrum', label: 'Spektrum' },
+  { id: 'ring', label: 'Ring' },
+  { id: 'edge', label: 'Lichtkante' },
+  { id: 'pulsar', label: 'Pulsar' },
+  { id: 'tunnel', label: 'Tunnel' },
+  { id: 'off', label: 'Aus' }
+]);
+
+function playerDockButton() {
+  return refs.dock?.querySelector('.dock-item[data-id="app:player"]') || null;
+}
+
+function playerDockLabel() {
+  const view = player.view;
+  if (view?.url && (view.title || view.label)) return `${t('Player')} · ${view.title || view.label}`;
+  return `${t('Player')} · ${t('Musik')}`;
+}
+
+function decoratePlayerDockItem(button) {
+  button.classList.add('dock-item--player');
+  const eq = el('span', 'dock-item__eq');
+  eq.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 4; i += 1) eq.append(document.createElement('i'));
+  button.append(eq);
+}
+
+function syncPlayerDockItem() {
+  const button = playerDockButton();
+  if (!button) return;
+  const view = player.view;
+  button.classList.toggle('is-playing', !!view?.playing);
+  button.classList.toggle('is-running', !!view?.url && view.status !== 'idle' && view.status !== 'empty');
+  const label = playerDockLabel();
+  button.dataset.tooltip = label;
+  button.setAttribute('aria-label', label);
+}
+
+function setupPlayer() {
+  player.client = createPlayerClient();
+  // If a start was blocked anyway, the next click or key press in Hush
+  // starts the music – no need to find the play button.
+  const resumeBlocked = (event) => {
+    if (event.isTrusted === false) return;
+    const live = player.client?.snapshot()?.live;
+    if (!live || live.error !== 'autoplay' || live.status === 'playing' || live.status === 'buffering') return;
+    if (event.target?.closest?.('.hush-player, [data-music-action], [data-widget-action], #contextMenu, button, input, a')) return; // controls do it themselves
+    player.client.send('play');
+  };
+  document.addEventListener('pointerdown', resumeBlocked, true);
+  document.addEventListener('keydown', resumeBlocked, true);
+  player.view = playerView(player.client.snapshot());
+  player.feed = createAudioFeed();
+  player.fx = createFxStore();
+  player.fx.subscribe((fx) => {
+    player.visuals?.setSensitivity(fx.sensitivity);
+    syncMusicWidgets();
+  });
+  const canvas = $('#musicCanvas');
+  if (canvas) {
+    player.visuals = createMusicVisuals({
+      canvas,
+      feed: player.feed,
+      origin() {
+        const rect = playerDockButton()?.getBoundingClientRect();
+        if (!rect || !rect.width) return null;
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      },
+      onSignal(signal) {
+        const button = playerDockButton();
+        const targets = [playerDockButton(), player.panel?.element].filter(Boolean);
+        targets.forEach((el) => {
+          el.style.setProperty('--beat', signal.beat.toFixed(3));
+          el.style.setProperty('--energy', signal.energy.toFixed(3));
+          signal.eq.forEach((v, i) => el.style.setProperty(`--eq${i + 1}`, v.toFixed(3)));
+        });
+      }
+    });
+  }
+  player.panel = createPlayerPanel({
+    mount: document.body,
+    client: player.client,
+    t,
+    fx: player.fx,
+    recent: recentStore(),
+    effects: {
+      modes: PLAYER_EFFECTS,
+      get: () => state.settings.playerVisuals,
+      set: (id) => updateSettings({ playerVisuals: id })
+    },
+    anchor: () => {
+      const rect = playerDockButton()?.getBoundingClientRect();
+      return rect && rect.width ? rect : null;
+    },
+    side: () => document.documentElement.dataset.dockSide || state.settings.dockSide || 'bottom',
+    isToggle: (path) => path.some((node) => node instanceof Element && node.classList?.contains('dock-item--player')),
+    onClose: () => {
+      playerDockButton()?.classList.remove('is-open');
+      syncDockVisibility();
+    },
+    onChange: (view) => {
+      player.view = view;
+      syncPlayerDockItem();
+      player.visuals?.update(view);
+      syncPlayerSettingsUI();
+      syncMusicWidgets();
+      recordRecentFromView(view);
+    }
+  });
+  player.client.ready.then(() => {
+    player.view = playerView(player.client.snapshot());
+    syncPlayerDockItem();
+    player.visuals?.update(player.view);
+    syncMusicWidgets();
+  });
+  syncMusicVisuals();
+  window.addEventListener('resize', () => player.panel?.reposition());
+  document.addEventListener('hush:localechange', () => {
+    player.panel?.relocalize();
+    syncPlayerDockItem();
+    syncMusicWidgets();
+  });
+}
+
+function syncMusicVisuals() {
+  // The overlay on other websites shows the same effect as Hush.
+  if (player.fx && player.fx.get().mode !== state.settings.playerVisuals) {
+    player.fx.ready.then(() => player.fx.set({ mode: state.settings.playerVisuals }));
+  }
+  if (!player.visuals) return;
+  player.visuals.setReducedMotion(!state.settings.animations || prefersReducedMotion());
+  player.visuals.setSensitivity(player.fx?.get().sensitivity ?? 1);
+  player.visuals.setMode(state.settings.playerVisuals);
+  player.panel?.refresh();
+}
+
+function togglePlayer(force) {
+  if (!player.panel) return;
+  if (!state.settings.playerEnabled) updateSettings({ playerEnabled: true });
+  const open = typeof force === 'boolean' ? force : !player.panel.isOpen();
+  if (!open) {
+    player.panel.close();
+    return;
+  }
+  hideDockTooltip();
+  showDock();
+  const button = playerDockButton();
+  button?.classList.add('is-open');
+  if (button) bounce(button);
+  player.panel.open();
+}
+
+function onPlayerEnabledChange() {
+  renderDock();
+  if (!state.settings.playerEnabled) {
+    player.panel?.close();
+    if (player.view?.url) player.client?.send('stop');
+  }
+  syncMusicWidgets();
+}
+
+function syncPlayerSettingsUI() {
+  if (refs.setPlayerEnabled) refs.setPlayerEnabled.checked = state.settings.playerEnabled;
+  if (refs.setPlayerVisuals) refs.setPlayerVisuals.value = state.settings.playerVisuals;
+  if (refs.setPlayerAutoTempo && player.view) refs.setPlayerAutoTempo.checked = player.view.autoTempo !== false;
+}
+
+// Opens an app when Hush is reached with #app=<name> (used by the web dock).
+function openAppFromHash() {
+  const match = /(?:^|[#&])app=([a-z]+)/.exec(location.hash || '');
+  if (!match) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const app = match[1];
+  if (app === 'editor') openDisplayEditor();
+  else if (app === 'player') togglePlayer(true);
+  else if (app === 'finder') openExplorer();
+  else if (app === 'settings') toggleSettings(true);
+  else if (app === 'widgets') openWidgetsSettings();
+  else if (app === 'spaces') openSpacesSettings();
+}
+
+// ---------------------------------------------------------------------------
+// Pins requested from the web dock. Requests are queued by the service
+// worker; the first Hush tab to get the lock applies them.
+
+const PIN_QUEUE_KEY = 'hush-pin-requests';
+let pinQueueBusy = false;
+
+async function takePinRequests() {
+  const local = globalThis.chrome?.storage?.local;
+  if (!IS_EXTENSION || !local) return [];
+  const stored = await local.get(PIN_QUEUE_KEY);
+  const queue = Array.isArray(stored[PIN_QUEUE_KEY]) ? stored[PIN_QUEUE_KEY] : [];
+  if (!queue.length) return [];
+  const newest = Math.max(...queue.map((entry) => Number(entry?.at) || 0));
+  // Requests that arrived while we were reading stay in the queue.
+  const again = await local.get(PIN_QUEUE_KEY);
+  const rest = (Array.isArray(again[PIN_QUEUE_KEY]) ? again[PIN_QUEUE_KEY] : []).filter((entry) => (Number(entry?.at) || 0) > newest);
+  if (rest.length) await local.set({ [PIN_QUEUE_KEY]: rest });
+  else await local.remove(PIN_QUEUE_KEY);
+  return queue;
+}
+
+async function applyPinRequests() {
+  if (pinQueueBusy) return;
+  pinQueueBusy = true;
+  try {
+    const run = async () => {
+      const queue = await takePinRequests();
+      let changed = false;
+      queue.forEach((entry) => {
+        const url = safeUrl(entry?.url);
+        if (!url) return;
+        const item = { kind: 'link', url, exactUrl: true, title: safeTitle(entry.title, hostOf(url) || url) };
+        if (entry.op === 'unpin') {
+          state.pinned.filter((pin) => sameItem(pin, item)).forEach((pin) => unpin(pin.id));
+          changed = true;
+        } else if (pinToDock(item)) {
+          changed = true;
+        }
+      });
+      // Re-publish even when nothing changed, to replace the optimistic copy.
+      if (queue.length && !changed) scheduleWebDockPublish();
+    };
+    if (navigator.locks?.request) await navigator.locks.request('hush-pin-queue', run);
+    else await run();
+  } catch (error) {
+    if (!/context invalidated/i.test(String(error?.message || error))) console.warn('Hush: Anheften von der Website fehlgeschlagen.', error);
+  } finally {
+    pinQueueBusy = false;
+  }
+}
+
+function bindPinRequests() {
+  const chromeApi = globalThis.chrome;
+  if (!IS_EXTENSION || !chromeApi?.storage?.onChanged) return;
+  chromeApi.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[PIN_QUEUE_KEY]?.newValue?.length) applyPinRequests();
+  });
+  applyPinRequests();
+}
+
+// ---------------------------------------------------------------------------
+// Dock on websites: publish a snapshot the content script renders 1:1.
+// ---------------------------------------------------------------------------
+
+let webDockTimer = 0;
+
+function scheduleWebDockPublish() {
+  if (EMBED_APP) return; // the window on a website shows the dock, it doesn't define it
+  clearTimeout(webDockTimer);
+  webDockTimer = setTimeout(publishWebDockNow, 400);
+}
+
+function webDockItem(item, source) {
+  const base = { id: item.id, source, title: item.title || '' };
+  if (item.app) return { ...base, kind: 'app', app: item.app };
+  if (item.kind === 'folder') return { ...base, kind: 'folder', folderId: String(item.folderId || '') };
+  const withIcon = withFavicon(item);
+  return { ...base, kind: 'link', url: item.url, favIconUrl: withIcon.favIconUrl || '' };
+}
+
+function publishWebDockNow() {
+  if (!refs.dock) return;
+  const recents = state.recents.slice(0, state.settings.recents);
+  const groups = [
+    [webDockItem(BUILTIN_ITEMS['app:finder'], 'dock-app')],
+    state.pinned.map((item) => webDockItem(item, 'dock-pinned')),
+    recents.map((item) => webDockItem(item, 'dock-recent')),
+    [
+      webDockItem(BUILTIN_ITEMS['app:settings'], 'dock-app'),
+      ...(state.settings.playerEnabled ? [webDockItem(BUILTIN_ITEMS['app:player'], 'dock-app')] : [])
+    ]
+  ].filter((group) => group.length);
+  // Copy what makes the dock look the way it does here: the inline custom
+  // properties set by the theme/layout, the root data attributes and the body
+  // classes that style the dock.
+  const root = document.documentElement;
+  const vars = {};
+  Array.from(root.style).forEach((name) => {
+    if (name.startsWith('--') && !name.startsWith('--parallax')) vars[name] = root.style.getPropertyValue(name).trim();
+  });
+  const dataset = { ...root.dataset, dockSide: 'bottom' };
+  const classes = Array.from(document.body.classList)
+    .filter((name) => /^(theme-|no-magnify$|reduced-motion$|dock-autohide$)/.test(name));
+  publishWebDock({
+    version: 1,
+    at: Date.now(),
+    language: state.settings.language,
+    magnify: state.settings.magnify,
+    autoHide: state.settings.dockAutoHide,
+    playerEnabled: state.settings.playerEnabled,
+    iconSize: parseFloat(refs.dock.style.getPropertyValue('--dock-icon')) || 46,
+    vars,
+    dataset,
+    classes,
+    groups
+  });
+}
+
+async function syncWebDockSettingsUI() {
+  if (!refs.setWebDock) return;
+  const prefs = await readWebDockPrefs();
+  refs.setWebDock.checked = !prefs.disabled;
+  if (refs.setWebDockAutoHide) {
+    refs.setWebDockAutoHide.checked = prefs.autoHide;
+    refs.setWebDockAutoHide.disabled = prefs.disabled;
+  }
+  const list = refs.webDockBlocked;
+  if (!list) return;
+  list.innerHTML = '';
+  if (!prefs.blocked.length) {
+    const empty = el('small', 'webdock-blocked__empty');
+    empty.textContent = t('Keine ausgeblendeten Websites');
+    list.append(empty);
+    return;
+  }
+  prefs.blocked.forEach((host) => {
+    const chip = el('span', 'webdock-blocked__chip');
+    const name = el('span', 'webdock-blocked__host');
+    name.textContent = host;
+    const remove = el('button', 'webdock-blocked__remove');
+    remove.type = 'button';
+    remove.title = t('Wieder anzeigen');
+    remove.setAttribute('aria-label', `${t('Wieder anzeigen')}: ${host}`);
+    remove.append(iconEl('close', 'glyph'));
+    remove.addEventListener('click', async () => {
+      const current = await readWebDockPrefs();
+      await writeWebDockPrefs({ ...current, blocked: current.blocked.filter((entry) => entry !== host) });
+    });
+    chip.append(name, remove);
+    list.append(chip);
+  });
+}
+
+function bindPlayerSettings() {
+  refs.setPlayerEnabled?.addEventListener('change', (event) => updateSettings({ playerEnabled: event.target.checked }));
+  refs.setPlayerVisuals?.addEventListener('change', (event) => updateSettings({ playerVisuals: event.target.value }));
+  refs.setPlayerAutoTempo?.addEventListener('change', (event) => player.client?.send('autotempo', { value: event.target.checked }));
+  refs.setRecentSongs?.addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    if (refs.setRecentSongsValue) refs.setRecentSongsValue.textContent = `${value} ${t('Titel')}`;
+  });
+  refs.setRecentSongs?.addEventListener('change', (event) => recentStore().setLimit(Number(event.target.value)));
+  refs.clearRecentSongs?.addEventListener('click', () => recentStore().clear());
+  recentStore();
+  refs.setWebDock?.addEventListener('change', async (event) => {
+    const current = await readWebDockPrefs();
+    await writeWebDockPrefs({ ...current, disabled: !event.target.checked });
+  });
+  refs.setWebDockAutoHide?.addEventListener('change', async (event) => {
+    const current = await readWebDockPrefs();
+    await writeWebDockPrefs({ ...current, autoHide: event.target.checked });
+  });
+  onWebDockPrefsChange(() => syncWebDockSettingsUI());
+  document.addEventListener('hush:localechange', () => syncWebDockSettingsUI());
+  syncWebDockSettingsUI();
+}
+
+// ---------------------------------------------------------------------------
+// Opening a site from Hush
+//
+// The page fades into a frosted veil, the site's icon glides from where you
+// clicked to the centre, and its name appears with a quiet shimmer line. The
+// intro takes 240 ms and Hush only navigates once it has finished, so the
+// animation can never be cut off half-way; after that the picture is complete
+// and simply rests (the shimmer loops) until the new page replaces Hush.
+// Nothing in the resting state depends on loading progress.
+
+const LAUNCH_INTRO_MS = 240;
+const LAUNCH_OUT_MS = 220;
+const LAUNCH_GIVE_UP_MS = 9000;
+let launchSource = null;
+let launchHoldTimer = 0;
+
+function rememberLaunchSource(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  const node = target?.closest('.dock-item, .desktop-icon, .file-item, .spotlight-result');
+  if (!node) return;
+  const icon = node.querySelector('.dock-item__icon, .desktop-icon__icon, .file-item__icon, .spotlight-result__icon') || node;
+  launchSource = { rect: icon.getBoundingClientRect(), at: performance.now() };
+}
+
+function launchReducedMotion() {
+  return !state.settings.animations || prefersReducedMotion();
+}
+
+function resetLaunchInstantly() {
   const overlay = refs.launchOverlay;
-  const token = ++launchSequence;
+  if (!overlay) return;
+  launchSequence += 1;
   clearTimeout(launchCloseTimer);
-  if (!overlay) return null;
-  overlay.classList.remove('is-closing');
-  overlay.classList.add('is-open');
+  clearTimeout(launchHoldTimer);
+  overlay.classList.add('is-instant');
+  overlay.classList.remove('is-open', 'is-closing');
+  overlay.setAttribute('aria-hidden', 'true');
+  void overlay.offsetWidth;
+  overlay.classList.remove('is-instant');
+}
+
+function beginLaunch(item, url) {
+  const overlay = refs.launchOverlay;
+  if (!overlay || !refs.launchIcon) return null;
+  resetLaunchInstantly();
+  const token = launchSequence;
+  const reduce = launchReducedMotion();
+  overlay.classList.toggle('is-reduced', reduce);
+  refs.launchIcon.replaceChildren(itemIcon(withFavicon({ ...item, url }), 52));
+  const host = hostOf(url);
+  refs.launchTitle.textContent = safeTitle(item.title, host || url);
+  refs.launchHost.textContent = host && host !== refs.launchTitle.textContent ? host : '';
   overlay.setAttribute('aria-hidden', 'false');
+  overlay.classList.add('is-open');
+
+  const source = launchSource && performance.now() - launchSource.at < 1500 ? launchSource.rect : null;
+  launchSource = null;
+  if (!reduce && refs.launchIcon.animate) {
+    const end = refs.launchIcon.getBoundingClientRect();
+    let from = 'translate(0px, 10px) scale(.86)';
+    if (source && source.width > 0 && end.width > 0) {
+      const dx = source.left + source.width / 2 - (end.left + end.width / 2);
+      const dy = source.top + source.height / 2 - (end.top + end.height / 2);
+      from = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${(source.width / end.width).toFixed(3)})`;
+    }
+    refs.launchIcon.animate(
+      [{ transform: from, opacity: 0.75 }, { transform: 'none', opacity: 1 }],
+      { duration: LAUNCH_INTRO_MS + 40, easing: 'cubic-bezier(.2, .85, .25, 1)', fill: 'backwards' }
+    );
+  }
+
   let done = false;
-  let fallback = 0;
   const finish = () => {
     if (done || token !== launchSequence) return;
     done = true;
-    clearTimeout(fallback);
+    clearTimeout(launchHoldTimer);
     overlay.classList.add('is-closing');
     overlay.classList.remove('is-open');
-    overlay.setAttribute('aria-hidden', 'true');
     clearTimeout(launchCloseTimer);
     launchCloseTimer = setTimeout(() => {
-      if (token === launchSequence) overlay.classList.remove('is-closing');
-    }, 430);
+      if (token !== launchSequence) return;
+      overlay.classList.remove('is-closing');
+      overlay.setAttribute('aria-hidden', 'true');
+    }, LAUNCH_OUT_MS + 20);
   };
-  fallback = setTimeout(finish, 3200);
-  return { finish };
+  return {
+    ready: new Promise((resolve) => setTimeout(resolve, reduce ? 90 : LAUNCH_INTRO_MS)),
+    finish,
+    // Navigation was sent; if Hush is still here much later (a download, a
+    // blocked page), let the overlay go.
+    hold() {
+      clearTimeout(launchHoldTimer);
+      launchHoldTimer = setTimeout(finish, LAUNCH_GIVE_UP_MS);
+    }
+  };
 }
 
-function scheduleLaunchFinish(launch, result, url) {
-  if (!launch) return;
-  const minimum = new Promise((resolve) => setTimeout(resolve, 420));
-  const loaded = api.waitForTabComplete
-    ? api.waitForTabComplete(result?.tabId, url, 1800).catch(() => false)
-    : Promise.resolve(false);
-  const cap = new Promise((resolve) => setTimeout(resolve, 2200));
-  Promise.race([Promise.all([minimum, loaded]), cap])
-    .then(() => launch.finish())
-    .catch(() => launch.finish());
+function bindLaunchOverlay() {
+  document.addEventListener('pointerdown', rememberLaunchSource, true);
+  // Coming back with the Back button restores Hush from the page cache with
+  // the overlay still on screen – clear it before the first frame.
+  window.addEventListener('pageshow', (event) => { if (event.persisted) resetLaunchInstantly(); });
+  window.addEventListener('pagehide', () => clearTimeout(launchHoldTimer));
 }
 
 async function openItem(item, options = {}) {
@@ -2012,6 +2702,7 @@ async function openItem(item, options = {}) {
   if (item.app === 'settings') { toggleSettings(true); return; }
   if (item.app === 'widgets') { openWidgetsSettings(); return; }
   if (item.app === 'spaces') { openSpacesSettings(); return; }
+  if (item.app === 'player') { togglePlayer(true); return; }
   if (item.kind === 'folder') {
     openExplorer({ type: 'folder', id: item.folderId });
     return;
@@ -2020,28 +2711,36 @@ async function openItem(item, options = {}) {
   if (!url) {
     return;
   }
+  if (EMBED_APP) {
+    // On a website: open the page in a new tab and close the Hush window.
+    let sent = false;
+    try {
+      const reply = await globalThis.chrome?.runtime?.sendMessage({ type: 'hush:open-url', url });
+      sent = !!reply?.ok;
+    } catch {}
+    if (!sent) await api.open(url, { ...options, newTab: true });
+    closeEmbed();
+    return;
+  }
   if (options.hushWindow) {
     openHushAppWindow({ ...item, url });
     return;
   }
 
-  const showLaunch = !options.background && !(options.newTab && options.active === false);
-  const launch = showLaunch ? beginLaunchOverlay() : null;
+  // Always a fresh page – an already open tab of the same site is left alone
+  // (no jumping to it).
 
-  if (!options.newTab && !options.background) {
-    const tab = findTabForUrl(url);
-    if (tab) {
-      const activated = await api.activateTab(tab.id, tab.windowId);
-      if (activated) {
-        scheduleLaunchFinish(launch, { tabId: tab.id }, url);
-        return;
-      }
-    }
-  }
-
+  // Only a navigation of this very tab gets the transition; new or existing
+  // tabs leave Hush untouched behind them.
+  const sameTab = !options.newTab && !options.background && options.navigateCurrent !== false;
+  const launch = sameTab ? beginLaunch(item, url) : null;
   try {
+    if (launch) await launch.ready;
     const result = await api.open(url, options);
-    scheduleLaunchFinish(launch, result, url);
+    if (launch) {
+      if (result?.demo) setTimeout(launch.finish, 900);
+      else launch.hold();
+    }
   } catch (error) {
     launch?.finish();
   }
@@ -2544,7 +3243,7 @@ function focusWindow(id) {
   const entry = id ? windowRegistry.get(id) : null;
   if (!entry?.win?.isConnected) return;
   if (entry.win.classList.contains('is-minimized')) return;
-  if (entry.win.classList.contains('settings-window') && !entry.win.classList.contains('is-open')) return;
+  if (entry.win.classList.contains('settings-window') && !settingsWindowVisible(entry.win)) return;
   if (activeWindowId === id) return;
   windowZCounter += 1;
   windowRegistry.forEach((other, key) => other.win.classList.toggle('is-focused', key === id));
@@ -2557,7 +3256,7 @@ function focusTopWindow() {
   let bestZ = -Infinity;
   windowRegistry.forEach((entry, id) => {
     if (!entry.win?.isConnected || entry.win.classList.contains('is-minimized')) return;
-    if (entry.win.classList.contains('settings-window') && !entry.win.classList.contains('is-open')) return;
+    if (entry.win.classList.contains('settings-window') && !settingsWindowVisible(entry.win)) return;
     const z = Number(entry.win.style.zIndex || 0);
     if (z > bestZ) { bestZ = z; bestId = id; }
   });
@@ -2570,10 +3269,7 @@ function bindWindowShell(e, onClose = null, onMinimize = null, options = {}) {
   e.win.dataset.windowId = id;
   windowRegistry.set(id, e);
   e.closeBtn?.addEventListener('click', () => {
-    if (options.keepOnClose) {
-      e.win.classList.add('is-closing');
-      setTimeout(() => e.win.classList.remove('is-closing'), 320);
-    } else {
+    if (!options.keepOnClose) {
       e.win.classList.add('is-closing');
       windowRegistry.delete(id);
       if (activeWindowId === id) activeWindowId = null;
@@ -2656,24 +3352,21 @@ function createSettingsWindow() {
     <section class="settings-group">
       <h3>Widgets</h3>
       <div class="settings-line">
-        <div class="settings-line__text"><strong>Widgets aktivieren</strong><small>Notizen, Aufgaben, Timer, Kalender und Weltuhren auf dem Desktop</small></div>
+        <div class="settings-line__text"><strong>Widgets aktivieren</strong><small>Musik, Notizen, Aufgaben, Timer, Kalender und Weltuhren auf dem Desktop</small></div>
         <label class="settings-switch"><input type="checkbox" data-widget-role="enabled"><span></span></label>
       </div>
       <div class="settings-line">
-        <div class="settings-line__text"><strong>Verfügbare Typen</strong><small>Notiz, Aufgaben, Timer, Kalender und Weltuhr</small></div>
+        <div class="settings-line__text"><strong>Widget-Galerie</strong><small>Ziehe ein Widget auf den Desktop – oder klicke darauf</small></div>
+      </div>
+      <div class="widget-gallery" data-widget-role="gallery">
+        <button type="button" class="widget-gallery__nav" data-gallery-nav="-1" aria-label="Zurück" title="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button>
+        <div class="widget-gallery__scroller" data-widget-role="gallery-scroller" role="list" aria-label="Widgets"></div>
+        <button type="button" class="widget-gallery__nav" data-gallery-nav="1" aria-label="Weiter" title="Weiter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg></button>
       </div>
       <div class="settings-actions">
-        <select class="settings-select" data-widget-role="type" aria-label="Widget-Typ">
-          <option value="note">Notiz</option>
-          <option value="tasks">Aufgaben</option>
-          <option value="timer">Timer</option>
-          <option value="calendar">Kalender</option>
-          <option value="worldclock">Weltuhr</option>
-        </select>
-        <button class="settings-button" type="button" data-widget-action="add">Widget hinzufügen</button>
         <button class="settings-button" type="button" data-widget-action="reset">Alle Widgets entfernen</button>
       </div>
-      <p class="settings-note"><span data-widget-role="count">0</span> Widgets aktiv. Standardmäßig ist der Desktop leer. Ziehe am Kopf, ändere die Größe unten rechts.</p>
+      <p class="settings-note"><span data-widget-role="count">0</span> Widgets aktiv. Verschieben: ziehen. Größe: unten rechts. Entfernen und weitere Optionen: Rechtsklick auf das Widget.</p>
     </section>
     <section class="settings-group">
       <h3>Lokales Backup</h3>
@@ -3037,12 +3730,117 @@ function revealInAblage(item) {
 
 
 
+/**
+ * Rubber-band selection on the empty desktop: dragging draws a translucent
+ * rectangle and selects every icon it touches. Shift/Ctrl/Cmd adds to the
+ * current selection instead of replacing it.
+ */
+function startDesktopMarquee(event) {
+  if (event.button !== 0 || drag.pending || drag.active || state.displayEditor?.open) return;
+  const surface = refs.desktopSurface;
+  const origin = surface.getBoundingClientRect();
+  const startX = event.clientX - origin.left;
+  const startY = event.clientY - origin.top;
+  const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+  const base = additive ? new Set(desktopSelection) : new Set();
+  const pointerId = event.pointerId;
+  let box = null;
+  let boxes = [];
+
+  const update = (clientX, clientY) => {
+    const x = clamp(clientX - origin.left, 0, origin.width);
+    const y = clamp(clientY - origin.top, 0, origin.height);
+    const left = Math.min(startX, x);
+    const top = Math.min(startY, y);
+    const width = Math.abs(x - startX);
+    const height = Math.abs(y - startY);
+    if (!box) {
+      if (Math.hypot(width, height) < 5) return;
+      box = el('div', 'desktop-marquee');
+      surface.append(box);
+      document.body.classList.add('is-marquee');
+      hideContextMenu();
+      // Measure the icons once; they don't move while the band is drawn.
+      boxes = $$('.desktop-icon', refs.desktopIcons).map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { id: node.dataset.id, left: rect.left - origin.left, top: rect.top - origin.top, right: rect.right - origin.left, bottom: rect.bottom - origin.top };
+      });
+    }
+    box.style.transform = `translate(${left}px, ${top}px)`;
+    box.style.width = `${width}px`;
+    box.style.height = `${height}px`;
+    const hits = new Set(base);
+    boxes.forEach((icon) => {
+      if (icon.left < left + width && icon.right > left && icon.top < top + height && icon.bottom > top) hits.add(icon.id);
+    });
+    const same = hits.size === desktopSelection.size && [...hits].every((id) => desktopSelection.has(id));
+    if (!same) setDesktopSelection([...hits]);
+  };
+  const move = (moveEvent) => {
+    if (moveEvent.pointerId !== pointerId) return;
+    update(moveEvent.clientX, moveEvent.clientY);
+    if (box) moveEvent.preventDefault();
+  };
+  const end = (endEvent) => {
+    if (endEvent.pointerId !== pointerId) return;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    if (!box) return;
+    box.classList.add('is-ending');
+    const node = box;
+    setTimeout(() => node.remove(), 160);
+    document.body.classList.remove('is-marquee');
+    // The click that follows pointerup must not clear the fresh selection.
+    state.suppressClickUntil = performance.now() + 250;
+  };
+  window.addEventListener('pointermove', move, { passive: false });
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
+
+// Desktop icons support a multi-selection (rubber band, Shift/Ctrl/Cmd-click).
+// state.selected keeps pointing at the primary item for the older callers.
+const desktopSelection = new Set();
+
 function isSelected(source, id) {
+  if (source === 'desktop') return desktopSelection.has(id);
   return state.selected?.source === source && state.selected?.id === id;
+}
+
+function syncDesktopSelectionClasses() {
+  $$('.desktop-icon', refs.desktopIcons).forEach((node) => {
+    node.classList.toggle('is-selected', desktopSelection.has(node.dataset.id));
+  });
+}
+
+function setDesktopSelection(ids, primary = null) {
+  desktopSelection.clear();
+  ids.forEach((id) => { if (id && state.desktop.some((item) => item.id === id)) desktopSelection.add(id); });
+  const first = primary && desktopSelection.has(primary) ? primary : desktopSelection.values().next().value;
+  state.selected = first ? { source: 'desktop', id: first } : null;
+  const fileRoot = state.explorer.dom?.fileBrowser;
+  if (fileRoot) $$('.file-item.is-selected', fileRoot).forEach((n) => n.classList.remove('is-selected'));
+  syncDesktopSelectionClasses();
+}
+
+function toggleDesktopSelection(id) {
+  const ids = new Set(desktopSelection);
+  if (ids.has(id)) ids.delete(id);
+  else ids.add(id);
+  setDesktopSelection([...ids], ids.has(id) ? id : null);
+}
+
+/** Ids of the selected desktop icons, or just `id` when it isn't part of it. */
+function desktopGroupFor(id) {
+  if (desktopSelection.has(id) && desktopSelection.size > 1) return [...desktopSelection];
+  return [id];
 }
 
 function selectItem(source, id) {
   state.selected = { source, id };
+  desktopSelection.clear();
+  if (source === 'desktop') desktopSelection.add(id);
   $$('.desktop-icon.is-selected', refs.desktopIcons).forEach((n) => n.classList.remove('is-selected'));
   const fileRoot = state.explorer.dom?.fileBrowser;
   if (fileRoot) $$('.file-item.is-selected', fileRoot).forEach((n) => n.classList.remove('is-selected'));
@@ -3055,6 +3853,7 @@ function selectItem(source, id) {
 
 function clearSelection() {
   state.selected = null;
+  desktopSelection.clear();
   $$('.desktop-icon.is-selected', refs.desktopIcons).forEach((n) => n.classList.remove('is-selected'));
   const fileRoot = state.explorer.dom?.fileBrowser;
   if (fileRoot) $$('.file-item.is-selected', fileRoot).forEach((n) => n.classList.remove('is-selected'));
@@ -3159,6 +3958,10 @@ function showItemContextMenu(x, y, item, source) {
 
   if (source === 'desktop') {
     items.push({ separator: true });
+    const group = desktopGroupFor(item.id);
+    if (group.length > 1) {
+      items.push({ label: `${group.length} ${t('Symbole vom Desktop entfernen')}`, icon: 'trash', danger: true, action: () => group.forEach((id) => removeFromDesktop(id)) });
+    }
     if (item.url) items.push({ label: 'Adresse ändern …', icon: 'external', action: () => openRenameDialog(item.id, 'link') });
     items.push({ label: 'Umbenennen', icon: 'external', action: () => openRenameDialog(item.id) });
   }
@@ -3205,11 +4008,25 @@ function showDockAppMenu(x, y, item) {
     showContextMenu(x, y, [
       { label: 'Widgets öffnen', icon: 'widgets', action: openWidgetsSettings },
       { separator: true },
+      { label: 'Musik hinzufügen', icon: 'player', action: () => addWidget('music') },
       { label: 'Notiz hinzufügen', icon: 'copy', action: () => addWidget('note') },
       { label: 'Aufgaben hinzufügen', icon: 'check', action: () => addWidget('tasks') },
       { label: 'Timer hinzufügen', icon: 'clock', action: () => addWidget('timer') },
       { label: 'Kalender hinzufügen', icon: 'grid', action: () => addWidget('calendar') },
       { label: 'Weltuhr hinzufügen', icon: 'clock', action: () => addWidget('worldclock') }
+    ]);
+    return;
+  }
+  if (item.app === 'player') {
+    const view = playerView(player.client?.snapshot());
+    showContextMenu(x, y, [
+      { label: 'Player öffnen', icon: 'player', action: () => togglePlayer(true) },
+      { separator: true },
+      { label: view.playing ? 'Pause' : 'Abspielen', icon: 'player', disabled: !view.url, action: () => player.client?.send('toggle') },
+      { label: 'Nächster Titel', icon: 'forward', disabled: !view.url || !view.caps?.skip, action: () => player.client?.send('next') },
+      { label: view.loop ? 'Wiederholen aus' : 'Wiederholen an', icon: 'refresh', disabled: !view.url, action: () => player.client?.send('loop', { value: !view.loop }) },
+      { separator: true },
+      { label: 'Player ausblenden', icon: 'eye', action: () => updateSettings({ playerEnabled: false }) }
     ]);
     return;
   }
@@ -3244,7 +4061,7 @@ function commandResults() {
     { group: 'Befehle', title: 'Hintergrund-Pack wählen', sub: 'Ordner mit Bildern auswählen', icon: 'folder', hint: 'Ordner', action: () => refs.wallpaperPackInput.click() },
     { group: 'Befehle', title: 'Desktop-Symbole anordnen', sub: 'Symbole wieder im Raster ausrichten', icon: 'grid', hint: 'Ordnen', action: arrangeIcons },
     { group: 'Befehle', title: 'Lesezeichen aktualisieren', sub: 'Bookmarks und Verlauf neu laden', icon: 'refresh', hint: 'Laden', action: () => refreshData().catch(() => {}) },
-    { group: 'Befehle', title: 'Widgets öffnen', sub: t('Fünf Widget-Typen verwalten'), icon: 'widgets', hint: 'Widgets', action: openWidgetsSettings },
+    { group: 'Befehle', title: 'Widgets öffnen', sub: t('Sechs Widget-Typen verwalten'), icon: 'widgets', hint: 'Widgets', action: openWidgetsSettings },
     { group: 'Befehle', title: t('Hush Spaces öffnen'), sub: t('Lokale Arbeitsbereiche verwalten'), icon: 'spaces', hint: 'Spaces', action: openSpacesSettings },
     { group: 'Befehle', title: t('Space hinzufügen'), sub: t('Maximal drei Spaces'), icon: 'plus', hint: 'Space', action: addSpace },
     ...state.spaces.map((space) => ({
@@ -3505,30 +4322,67 @@ function closeSpotlight() {
 
 
 
+const SETTINGS_ENTER_MS = 360;
+const SETTINGS_LEAVE_MS = 240;
+let settingsAnimTimer = 0;
+
+function settingsWindowVisible(win = refs.settingsWindow) {
+  return !!win
+    && win.classList.contains('is-open')
+    && !win.classList.contains('is-leaving')
+    && !win.classList.contains('is-minimized');
+}
+
 function toggleSettings(force) {
-  const wasOpen = !!refs.settingsWindow?.classList.contains('is-open');
+  const wasOpen = settingsWindowVisible();
   const open = typeof force === 'boolean' ? force : !wasOpen;
   if (open) createSettingsWindow();
   else if (!refs.settingsWindow) return;
   const win = refs.settingsWindow;
-  win.classList.toggle('is-open', open);
-  refs.settingsPanel.classList.toggle('is-open', open);
-  win.setAttribute('aria-hidden', open ? 'false' : 'true');
-  refs.settingsPanel.setAttribute('aria-hidden', open ? 'false' : 'true');
-  if (!open && state.captureShortcut) stopShortcutCapture();
   if (open) {
+    const appearing = !wasOpen;
+    clearTimeout(settingsAnimTimer);
+    win.classList.remove('is-leaving', 'is-closing', 'is-minimized');
+    win.classList.add('is-open');
+    refs.settingsPanel.classList.add('is-open');
+    win.setAttribute('aria-hidden', 'false');
+    refs.settingsPanel.setAttribute('aria-hidden', 'false');
+    if (appearing) {
+      win.classList.remove('is-entering');
+      void win.offsetWidth;
+      win.classList.add('is-entering');
+      settingsAnimTimer = setTimeout(() => win.classList.remove('is-entering'), SETTINGS_ENTER_MS);
+    }
     closeRenameDialog();
     hideContextMenu();
     switchSettingsTab('settings');
     focusWindow(win.dataset.windowId);
-  } else {
-    state.displayEditor.open = false;
-    refs.displayEditorStage?.classList.remove('is-active');
-    document.body.classList.remove('editor-open');
-    win.classList.remove('is-focused');
-    if (activeWindowId === win.dataset.windowId) activeWindowId = null;
-    focusTopWindow();
+    return;
   }
+
+  if (!win.classList.contains('is-open') || win.classList.contains('is-leaving')) return;
+  if (state.captureShortcut) stopShortcutCapture();
+  win.setAttribute('aria-hidden', 'true');
+  refs.settingsPanel.setAttribute('aria-hidden', 'true');
+  state.displayEditor.open = false;
+  refs.displayEditorStage?.classList.remove('is-active');
+  document.body.classList.remove('editor-open');
+  win.classList.remove('is-focused');
+  if (activeWindowId === win.dataset.windowId) activeWindowId = null;
+  const hide = () => {
+    win.classList.remove('is-open', 'is-leaving', 'is-entering', 'is-closing', 'is-minimized');
+    refs.settingsPanel.classList.remove('is-open');
+  };
+  clearTimeout(settingsAnimTimer);
+  if (win.classList.contains('is-minimized')) {
+    hide();
+  } else {
+    win.classList.remove('is-entering');
+    win.classList.add('is-leaving');
+    settingsAnimTimer = setTimeout(hide, SETTINGS_LEAVE_MS);
+  }
+  syncDockVisibility();
+  focusTopWindow();
 }
 
 function readFileAsDataURL(file) {
@@ -3599,6 +4453,133 @@ async function handleCustomFontFile(file) {
 }
 
 
+
+// --- iPhone clock ---------------------------------------------------------
+
+const CLOCK_WEIGHT_NAMES = Object.freeze({
+  100: 'Ultradünn', 200: 'Dünn', 300: 'Leicht', 400: 'Normal', 500: 'Mittel', 600: 'Halbfett', 700: 'Fett', 800: 'Extrafett', 900: 'Schwarz'
+});
+const CLOCK_STRETCH_MAX = GLASS_STRETCH_MAX;
+
+function clockWeightLabel(weight) {
+  const named = CLOCK_WEIGHT_NAMES[Math.round(weight / 100) * 100] || '';
+  return `${weight} · ${t(named)}`;
+}
+
+function syncClockStyleUI() {
+  const s = state.settings;
+  if (!refs.setClockStyle) return;
+  const active = document.activeElement;
+  refs.setClockStyle.value = s.clockStyle;
+  if (refs.setClockVertical) refs.setClockVertical.value = s.clockVertical;
+  $$('[data-clock-vertical]').forEach((button) => {
+    const on = button.dataset.clockVertical === s.clockVertical;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-checked', on ? 'true' : 'false');
+    button.setAttribute('role', 'radio');
+  });
+  refs.setClockMaterial.value = s.clockMaterial;
+  if (active !== refs.setClockWeight) refs.setClockWeight.value = String(s.clockWeight);
+  refs.setClockWeightValue.textContent = clockWeightLabel(Number(refs.setClockWeight.value));
+  if (active !== refs.setClockTransparency) refs.setClockTransparency.value = String(s.clockTransparency);
+  refs.setClockTransparencyValue.textContent = `${refs.setClockTransparency.value} %`;
+  const stretch = String(Math.round(s.clockStretch * 100));
+  if (active !== refs.setClockStretch) refs.setClockStretch.value = stretch;
+  refs.setClockStretchValue.textContent = `${refs.setClockStretch.value} %`;
+  if (refs.editorClockStretch && active !== refs.editorClockStretch) refs.editorClockStretch.value = stretch;
+  if (refs.editorClockStretchValue) refs.editorClockStretchValue.textContent = `${stretch} %`;
+  $$('[data-clock-material]').forEach((button) => {
+    const on = button.dataset.clockMaterial === s.clockMaterial;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-checked', on ? 'true' : 'false');
+    button.setAttribute('role', 'radio');
+  });
+}
+
+function bindClockStyleSettings() {
+  if (!refs.setClockStyle) return;
+  refs.setClockStyle.addEventListener('change', (event) => {
+    const style = event.target.value;
+    // The vertical clock is made for seconds: switch them on with it.
+    updateSettings(style === 'vertical' && state.settings.clockStyle !== 'vertical' ? { clockStyle: style, showSeconds: true } : { clockStyle: style });
+  });
+  refs.setClockVertical?.addEventListener('change', (event) => updateSettings({ clockVertical: event.target.value }));
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-clock-vertical]');
+    if (button) updateSettings({ clockVertical: button.dataset.clockVertical });
+  });
+  refs.setClockMaterial.addEventListener('change', (event) => updateSettings({ clockMaterial: event.target.value }));
+  refs.setClockWeight.addEventListener('input', (event) => {
+    refs.setClockWeightValue.textContent = clockWeightLabel(Number(event.target.value));
+    updateSettings({ clockWeight: Number(event.target.value) });
+  });
+  refs.setClockTransparency.addEventListener('input', (event) => {
+    refs.setClockTransparencyValue.textContent = `${event.target.value} %`;
+    updateSettings({ clockTransparency: Number(event.target.value) });
+  });
+  const onStretch = (event) => {
+    updateSettings({ clockStretch: Number(event.target.value) / 100 });
+    positionEditorHandles();
+  };
+  refs.setClockStretch.addEventListener('input', onStretch);
+  refs.editorClockStretch?.addEventListener('input', onStretch);
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-clock-material]');
+    if (button) updateSettings({ clockMaterial: button.dataset.clockMaterial });
+  });
+}
+
+let glassClock = null;
+let glassClockTimer = 0;
+// While the editor drags the clock, size and height are previewed without saving.
+let glassClockPreview = null;
+
+function glassClockText(now = new Date()) {
+  const lang = locale();
+  const parts = new Intl.DateTimeFormat(lang, { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const value = (type) => parts.find((part) => part.type === type)?.value || '';
+  // Like the lock screen: no leading zero for the hour.
+  const time = `${String(Number(value('hour')))}:${value('minute')}`;
+  // Short like the lock screen: "Mon Jan 12", "Mo. 12. Jan.".
+  const date = new Intl.DateTimeFormat(lang, { weekday: 'short', day: 'numeric', month: 'short' }).format(now).replace(/,/g, '').replace(/\s+/g, ' ').trim();
+  return { time, date };
+}
+
+function renderGlassClock() {
+  const iphone = state.settings.clockStyle === 'iphone';
+  refs.clockDisplay?.classList.toggle('clock-display--iphone', iphone);
+  if (refs.clockGlass) refs.clockGlass.hidden = !iphone;
+  const clock = $('#clock');
+  if (clock) clock.hidden = iphone;
+  if (!iphone || !refs.clockGlass) return;
+  glassClock ||= createGlassClock(refs.clockGlass);
+  const { time, date } = glassClockText();
+  const s = state.settings;
+  glassClock.update({
+    time,
+    date,
+    weight: s.clockWeight,
+    material: s.clockMaterial,
+    opacity: 1 - s.clockTransparency / 100,
+    stretch: glassClockPreview?.stretch ?? s.clockStretch,
+    scale: glassClockPreview?.scale ?? s.clockScale,
+    color: s.clockColor
+  });
+}
+
+function initGlassClock() {
+  const tick = () => {
+    clearTimeout(glassClockTimer);
+    renderGlassClock();
+    if (state.settings.clockStyle !== 'iphone') return;
+    glassClockTimer = setTimeout(tick, Math.max(200, 1000 - (Date.now() % 1000)));
+  };
+  document.addEventListener('hush:settingschange', tick);
+  document.addEventListener('hush:localechange', () => { glassClock?.refresh(); tick(); });
+  // The Liquid Glass map is made from the font; redo it once Inter is ready.
+  document.fonts?.load?.('600 120px Inter').then(() => { glassClock?.refresh(); renderGlassClock(); }).catch(() => {});
+  tick();
+}
 
 function positionEditorHandles() {
   if (!state.displayEditor.open) return;
@@ -3685,6 +4666,7 @@ function resetLayout() {
     clockX: 0.5,
     clockY: 0.035,
     clockScale: 1,
+    clockStretch: 1,
     dockAlign: 'center'
   });
   updateEditorDockButtons();
@@ -3713,16 +4695,19 @@ function startEditorDrag(event) {
   event.preventDefault();
   event.stopPropagation();
 
-  const kind = resize ? 'resize' : handle?.dataset.editorDrag;
+  const resizeKind = resize?.dataset.editorResize;
+  const kind = resize ? (resizeKind === 'width' || resizeKind === 'stretch' ? resizeKind : 'resize') : handle?.dataset.editorDrag;
   if (!kind) return;
   const startX = event.clientX;
   const startY = event.clientY;
   const startScale = state.settings.clockScale;
+  const startStretch = state.settings.clockStretch;
   const startDistance = Math.max(24, Math.hypot(
     startX - window.innerWidth * state.settings.clockX,
     startY - window.innerHeight * state.settings.clockY
   ));
-  state.displayEditor.drag = { kind, startX, startY, startScale, startDistance };
+  const startHalfWidth = Math.max(24, Math.abs(startX - window.innerWidth * state.settings.clockX));
+  state.displayEditor.drag = { kind, startX, startY, startScale, startStretch, startDistance, startHalfWidth };
 
   const move = (moveEvent) => {
     const data = state.displayEditor.drag;
@@ -3745,12 +4730,34 @@ function startEditorDrag(event) {
         moveEvent.clientY - window.innerHeight * state.settings.clockY
       ));
       const scale = clamp(data.startScale * (distance / data.startDistance), CLOCK_SCALE_MIN, CLOCK_SCALE_MAX);
-      document.documentElement.style.setProperty('--clock-scale', String(scale));
-      const percent = Math.round(scale * 100);
-      refs.setClockScale.value = String(percent);
-      refs.setClockScaleValue.textContent = `${percent} %`;
+      previewClockScale(scale);
+    } else if (data.kind === 'width') {
+      // iPhone clock: the right edge sets the width (the size of the digits).
+      const half = Math.max(12, Math.abs(moveEvent.clientX - window.innerWidth * state.settings.clockX));
+      previewClockScale(clamp(data.startScale * (half / data.startHalfWidth), CLOCK_SCALE_MIN, CLOCK_SCALE_MAX));
+    } else if (data.kind === 'stretch') {
+      // iPhone clock: the bottom edge makes the digits taller, up to about
+      // what the iPhone lock screen allows.
+      const glyph = 120 * 0.73 * state.settings.clockScale;
+      const stretch = clamp(data.startStretch + (moveEvent.clientY - data.startY) / glyph, 1, CLOCK_STRETCH_MAX);
+      glassClockPreview = { ...(glassClockPreview || {}), stretch: Math.round(stretch * 100) / 100 };
+      renderGlassClock();
+      const percent = `${Math.round(stretch * 100)} %`;
+      if (refs.editorClockStretch) refs.editorClockStretch.value = String(Math.round(stretch * 100));
+      if (refs.editorClockStretchValue) refs.editorClockStretchValue.textContent = percent;
       positionEditorHandles();
     }
+  };
+  const previewClockScale = (scale) => {
+    document.documentElement.style.setProperty('--clock-scale', String(scale));
+    if (state.settings.clockStyle === 'iphone') {
+      glassClockPreview = { ...(glassClockPreview || {}), scale };
+      renderGlassClock();
+    }
+    const percent = Math.round(scale * 100);
+    refs.setClockScale.value = String(percent);
+    refs.setClockScaleValue.textContent = `${percent} %`;
+    positionEditorHandles();
   };
 
   const up = (upEvent) => {
@@ -3767,7 +4774,9 @@ function startEditorDrag(event) {
       const x = clamp(Number(document.documentElement.style.getPropertyValue('--clock-x')) || state.settings.clockX, 0.03, 0.97);
       const y = clamp(Number(document.documentElement.style.getPropertyValue('--clock-y')) || state.settings.clockY, 0.02, 0.9);
       const scale = clamp(Number(document.documentElement.style.getPropertyValue('--clock-scale')) || state.settings.clockScale, CLOCK_SCALE_MIN, CLOCK_SCALE_MAX);
-      updateSettings({ clockX: x, clockY: y, clockScale: scale });
+      const stretch = glassClockPreview?.stretch ?? state.settings.clockStretch;
+      glassClockPreview = null;
+      updateSettings({ clockX: x, clockY: y, clockScale: scale, clockStretch: stretch });
     }
   };
 
@@ -3841,6 +4850,16 @@ function beginDrag() {
   hideContextMenu();
 
   if (drag.mode === 'move') {
+    const id = drag.sourceEl.dataset.id;
+    if (!desktopSelection.has(id)) selectItem('desktop', id);
+    drag.group = desktopGroupFor(id)
+      .filter((other) => other !== id)
+      .map((other) => ({ id: other, el: $$('.desktop-icon', refs.desktopIcons).find((n) => n.dataset.id === other) }))
+      .filter((entry) => entry.el);
+    drag.group.forEach(({ el: node }) => {
+      node.classList.add('is-dragging-icon', 'is-dragging-group');
+      node.style.transition = 'none';
+    });
     drag.sourceEl.classList.add('is-dragging-icon');
     drag.sourceEl.style.transition = 'none';
     drag.currentDX = 0;
@@ -3900,6 +4919,8 @@ function dragFrame() {
     drag.currentDY += drag.vdy;
     const rotation = clamp((drag.targetDX - drag.currentDX) * 0.018, -7, 7);
     drag.sourceEl.style.transform = `translate3d(${drag.currentDX}px, ${drag.currentDY}px, 0) scale(1.075) rotate(${rotation.toFixed(2)}deg)`;
+    const follow = `translate3d(${drag.currentDX}px, ${drag.currentDY}px, 0) scale(1.04) rotate(${(rotation * 0.5).toFixed(2)}deg)`;
+    drag.group.forEach(({ el: node }) => { node.style.transform = follow; });
   }
   drag.raf = requestAnimationFrame(dragFrame);
 }
@@ -3953,7 +4974,90 @@ function animateSourceRemoval(callback) {
   callback();
 }
 
+/** Moves several desktop icons by the same pointer offset. */
+function moveDesktopGroup(ids, dx, dy) {
+  const metrics = gridMetrics();
+  const maxX = Math.max(0, metrics.width - iconBoxWidth());
+  const maxY = Math.max(0, metrics.height - iconBoxHeight());
+  const items = ids.map((id) => state.desktop.find((entry) => entry.id === id)).filter(Boolean);
+  if (!items.length) return false;
+  const free = (item) => !state.settings.gridEnabled || (item.exactPos === true && item.freePos === true);
+  // Keep the group's shape: limit the offset so no member leaves the screen.
+  let dcol = Math.round(dx / metrics.cellW);
+  let drow = Math.round(dy / metrics.cellH);
+  let fx = dx;
+  let fy = dy;
+  items.forEach((item) => {
+    if (free(item)) {
+      const base = desktopPosition(item, metrics);
+      fx = clamp(fx, -base.left, maxX - base.left);
+      fy = clamp(fy, -base.top, maxY - base.top);
+    } else {
+      dcol = clamp(dcol, -item.col, metrics.cols - 1 - item.col);
+      drow = clamp(drow, -item.row, metrics.rows - 1 - item.row);
+    }
+  });
+  let moved = false;
+  // Slots of icons that stay put; moving icons avoid landing on them.
+  const moving = new Set(items.map((item) => item.id));
+  const taken = new Set(state.desktop
+    .filter((item) => !moving.has(item.id) && !free(item))
+    .map((item) => `${item.col},${item.row}`));
+  items.forEach((item) => {
+    if (free(item)) {
+      const base = desktopPosition(item, metrics);
+      const x = Math.round(base.left + fx);
+      const y = Math.round(base.top + fy);
+      if (x !== base.left || y !== base.top) moved = true;
+      item.x = x;
+      item.y = y;
+      item.freePos = true;
+      item.exactPos = true;
+      return;
+    }
+    let col = item.col + dcol;
+    let row = item.row + drow;
+    if (taken.has(`${col},${row}`)) {
+      const slot = nearestFreeSlot(col, row, taken, metrics);
+      if (slot) ({ col, row } = slot);
+    }
+    taken.add(`${col},${row}`);
+    if (col !== item.col || row !== item.row) moved = true;
+    const pos = slotToPx(col, row, metrics);
+    Object.assign(item, { col, row, x: pos.left, y: pos.top, freePos: false, exactPos: false });
+  });
+  return moved;
+}
+
+function nearestFreeSlot(col, row, taken, metrics) {
+  let best = null;
+  let bestDistance = Infinity;
+  for (let r = 0; r < metrics.rows; r += 1) {
+    for (let c = 0; c < metrics.cols; c += 1) {
+      if (taken.has(`${c},${r}`)) continue;
+      const distance = Math.hypot(c - col, r - row);
+      if (distance < bestDistance) { best = { col: c, row: r }; bestDistance = distance; }
+    }
+  }
+  return best;
+}
+
 function finishDesktopMove(drop) {
+  const groupIds = drag.group.length ? [drag.sourceEl?.dataset.id, ...drag.group.map((entry) => entry.id)].filter(Boolean) : null;
+  if (groupIds) {
+    if (drop === 'dock') {
+      groupIds.forEach((id) => { const item = lookupItem('desktop', id); if (item) pinToDock({ ...item }); });
+      renderDesktop(false);
+    } else if (drop === 'remove') {
+      groupIds.forEach((id) => removeFromDesktop(id));
+    } else if (drop === 'desktop' && moveDesktopGroup(groupIds, drag.targetDX, drag.targetDY)) {
+      persistNow();
+      renderDesktop(false);
+    } else {
+      renderDesktop(false);
+    }
+    return;
+  }
   if (drop === 'dock') {
     pinToDock(drag.item);
     renderDesktop(false);
@@ -4030,6 +5134,7 @@ function cleanupPendingDrag() {
   drag.pointerId = null;
   drag.sourceEl = null;
   drag.item = null;
+  drag.group = [];
 }
 
 function cleanupDrag() {
@@ -4041,6 +5146,8 @@ function cleanupDrag() {
   clearDropHighlight();
   document.body.classList.remove('is-dragging');
   drag.sourceEl?.classList.remove('is-dragging', 'is-dragging-icon');
+  drag.group.forEach(({ el: node }) => node.classList.remove('is-dragging-icon', 'is-dragging-group'));
+  drag.group = [];
   drag.active = false;
   drag.pending = false;
   drag.pointerId = null;
@@ -4061,7 +5168,7 @@ function cleanupDrag() {
 
 function widgetTitle(type) {
   const labels = {
-    note: 'Notiz', tasks: 'Aufgaben', timer: 'Timer', calendar: 'Kalender', worldclock: 'Weltuhr'
+    music: 'Musik', note: 'Notiz', tasks: 'Aufgaben', timer: 'Timer', calendar: 'Kalender', worldclock: 'Weltuhr'
   };
   return t(labels[type] || 'Widget');
 }
@@ -4071,6 +5178,7 @@ function defaultWidgetData(type) {
   if (type === 'tasks') return { items: [] };
   if (type === 'timer') return { minutes: 25, remaining: 1500, running: false, endsAt: null };
   if (type === 'worldclock') return { zone: WIDGET_TIMEZONES[0] };
+  if (type === 'music') return { mode: 'vinyl', favorites: [] };
   return {};
 }
 
@@ -4090,9 +5198,9 @@ function sanitizeWidgets(raw) {
     let id = typeof entry.id === 'string' && /^[\w:-]{1,64}$/.test(entry.id) ? entry.id : uid('widget');
     if (seen.has(id)) id = uid('widget');
     seen.add(id);
-    const size = WIDGET_DEFAULT_SIZES[entry.type] || WIDGET_DEFAULT_SIZES.note;
-    const w = Math.round(clamp(numberOr(entry.w, size.w), WIDGET_MIN_W, WIDGET_MAX_W));
-    const h = Math.round(clamp(numberOr(entry.h, size.h), WIDGET_MIN_H, WIDGET_MAX_H));
+    const size = widgetDefaultSize(entry.type, entry.data);
+    const w = Math.round(clamp(numberOr(entry.w, size.w), widgetMinW(entry.type, entry.data), WIDGET_MAX_W));
+    const h = Math.round(clamp(numberOr(entry.h, size.h), widgetMinH(entry.type, entry.data), WIDGET_MAX_H));
     const x = clamp(numberOr(entry.x, 0.68), 0, 0.94);
     const y = clamp(numberOr(entry.y, 0.18), 0, 0.86);
     const data = entry.data && typeof entry.data === 'object' ? entry.data : {};
@@ -4117,7 +5225,10 @@ function sanitizeWidgets(raw) {
       cleanData = { minutes, remaining, running, endsAt: running ? endsAt : null };
     } else if (entry.type === 'worldclock') {
       cleanData = { zone: WIDGET_TIMEZONES.includes(data.zone) ? data.zone : WIDGET_TIMEZONES[0] };
+    } else if (entry.type === 'music') {
+      cleanData = sanitizeMusicWidgetData(data);
     }
+    if (entry.type !== 'music' && data.look === 'simple') cleanData.look = 'simple';
     result.push({ id, type: entry.type, x, y, w, h, data: cleanData });
   }
   return result;
@@ -4127,9 +5238,116 @@ function applyWidgetVisibility() {
   document.body.classList.toggle('widgets-disabled', !state.settings.widgetsEnabled);
 }
 
+// --- Widget grid ------------------------------------------------------------
+// With "Raster für Widgets" on, widgets use the same square cells as the
+// desktop icons: their position starts on a cell and their size spans whole
+// cells (minus a small gap, so neighbours don't touch).
+const WIDGET_GRID_GAP = 12;
+
+function widgetGridOn() {
+  return state.settings.widgetGrid === true;
+}
+
+/** The grid rectangle (px) for a widget at `rect` – nearest cell, whole cells. */
+function snapWidgetRect(widget, rect) {
+  const metrics = gridMetrics();
+  const cell = metrics.cellW;
+  const gap = WIDGET_GRID_GAP;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const inset = gridInsets();
+  const totalCols = Math.max(1, Math.floor((vw - metrics.left - Math.min(inset.right, 24) + gap) / cell));
+  const totalRows = Math.max(1, Math.floor((vh - metrics.top - inset.bottom + gap) / cell));
+  const span = (size, min, max, total) => {
+    const least = Math.ceil((min + gap) / cell);
+    const most = Math.max(least, Math.min(total, Math.floor((max + gap) / cell)));
+    return clamp(Math.round((size + gap) / cell), least, most);
+  };
+  const cols = span(rect.w, widgetMinW(widget.type, widget.data), WIDGET_MAX_W, totalCols);
+  const rows = span(rect.h, widgetMinH(widget.type, widget.data), WIDGET_MAX_H, totalRows);
+  const col = clamp(Math.round((rect.left - metrics.left - gap / 2) / cell), 0, Math.max(0, totalCols - cols));
+  const row = clamp(Math.round((rect.top - metrics.top - gap / 2) / cell), 0, Math.max(0, totalRows - rows));
+  return {
+    left: metrics.left + col * cell + gap / 2,
+    top: metrics.top + row * cell + gap / 2,
+    w: Math.max(widgetMinW(widget.type, widget.data), cols * cell - gap),
+    h: Math.max(widgetMinH(widget.type, widget.data), rows * cell - gap)
+  };
+}
+
+function widgetPixelRect(widget) {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  return { left: widget.x * vw, top: widget.y * vh, w: widget.w, h: widget.h };
+}
+
+/** Puts a widget on the grid (in its stored values). */
+function snapWidgetToGrid(widget) {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const snap = snapWidgetRect(widget, widgetPixelRect(widget));
+  widget.x = snap.left / vw;
+  widget.y = snap.top / vh;
+  widget.w = Math.round(snap.w);
+  widget.h = Math.round(snap.h);
+}
+
+// Position and size change with a soft glide instead of a jump.
+function glideWidgetNode(node, widget) {
+  if (!node) return;
+  if (motionAllowed()) {
+    clearTimeout(node._glideTimer);
+    node.classList.add('is-gliding');
+    node._glideTimer = setTimeout(() => node.classList.remove('is-gliding'), 560);
+  }
+  positionWidgetNode(node, widget);
+}
+
+/** Grid switched on or its cells changed: every widget glides to its cell. */
+function glideWidgetsToGrid() {
+  if (!refs.widgetLayer) return;
+  $$('.hush-widget', refs.widgetLayer).forEach((node) => {
+    const widget = findWidget(node.dataset.widgetId);
+    if (widget) glideWidgetNode(node, widget);
+  });
+  if (widgetGridOn()) persist();
+}
+
+let widgetSnapGhost = null;
+function showWidgetSnapGhost(widget) {
+  if (!refs.widgetLayer) return;
+  const snap = snapWidgetRect(widget, widgetPixelRect(widget));
+  if (!widgetSnapGhost) {
+    widgetSnapGhost = el('div', 'widget-snap-ghost');
+    widgetSnapGhost.setAttribute('aria-hidden', 'true');
+    widgetSnapGhost.style.left = `${snap.left}px`;
+    widgetSnapGhost.style.top = `${snap.top}px`;
+    widgetSnapGhost.style.width = `${snap.w}px`;
+    widgetSnapGhost.style.height = `${snap.h}px`;
+    refs.widgetLayer.prepend(widgetSnapGhost);
+    requestAnimationFrame(() => widgetSnapGhost?.classList.add('is-visible'));
+    return;
+  }
+  widgetSnapGhost.style.left = `${snap.left}px`;
+  widgetSnapGhost.style.top = `${snap.top}px`;
+  widgetSnapGhost.style.width = `${snap.w}px`;
+  widgetSnapGhost.style.height = `${snap.h}px`;
+}
+
+function hideWidgetSnapGhost() {
+  const ghost = widgetSnapGhost;
+  widgetSnapGhost = null;
+  if (!ghost) return;
+  ghost.classList.remove('is-visible');
+  setTimeout(() => ghost.remove(), 260);
+}
+
 function positionWidgetNode(node, widget) {
   const viewportW = window.innerWidth || 1280;
   const viewportH = window.innerHeight || 720;
+  // While the user drags or resizes it, the widget follows the pointer
+  // freely; it moves onto the grid when let go.
+  if (widgetGridOn() && widgetDrag?.id !== widget.id) snapWidgetToGrid(widget);
   const maxX = Math.max(0, 1 - (widget.w + 16) / viewportW);
   const maxY = Math.max(0, 1 - (widget.h + 16) / viewportH);
   widget.x = clamp(widget.x, 0, maxX);
@@ -4140,57 +5358,249 @@ function positionWidgetNode(node, widget) {
   node.style.height = `${widget.h}px`;
 }
 
-function renderCalendar(container) {
+const TIMER_PRESETS = Object.freeze([5, 15, 25, 45, 60]);
+const HW_SVG = (body, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
+const HW_ICONS = Object.freeze({
+  check: HW_SVG('<path d="m6 12.5 4 4 8-9"/>'),
+  plus: HW_SVG('<path d="M12 5.5v13M5.5 12h13"/>'),
+  close: HW_SVG('<path d="m7 7 10 10M17 7 7 17"/>'),
+  prev: HW_SVG('<path d="m14.5 6-6 6 6 6"/>'),
+  next: HW_SVG('<path d="m9.5 6 6 6-6 6"/>'),
+  play: HW_SVG('<path d="M8 5.6v12.8a.8.8 0 0 0 1.2.7l10.2-6.4a.8.8 0 0 0 0-1.4L9.2 4.9A.8.8 0 0 0 8 5.6Z" fill="currentColor" stroke="none"/>'),
+  pause: HW_SVG('<rect x="6.8" y="5" width="3.6" height="14" rx="1.1" fill="currentColor" stroke="none"/><rect x="13.6" y="5" width="3.6" height="14" rx="1.1" fill="currentColor" stroke="none"/>'),
+  reset: HW_SVG('<path d="M5 12a7 7 0 1 0 2.1-5"/><path d="M5 4.5V8h3.5"/>'),
+  globe: HW_SVG('<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.4 2.3 3.6 5 3.6 8s-1.2 5.7-3.6 8c-2.4-2.3-3.6-5-3.6-8S9.6 6.3 12 4Z"/>')
+});
+
+function zoneCity(zone) {
+  return String(zone || '').split('/').pop().replace(/_/g, ' ');
+}
+
+function renderCalendar(container, offset = 0) {
   if (!container) return;
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const first = new Date(year, month, 1);
-  const startOffset = (first.getDay() + 6) % 7;
+  container.innerHTML = '';
+  const today = new Date();
+  const shown = new Date(today.getFullYear(), today.getMonth() + offset, 1);
+  const year = shown.getFullYear();
+  const month = shown.getMonth();
+  const startOffset = (shown.getDay() + 6) % 7;
   const dayCount = new Date(year, month + 1, 0).getDate();
-  const label = el('div', 'hush-widget__calendar-label');
-  label.textContent = new Intl.DateTimeFormat(locale(), { month: 'long', year: 'numeric' }).format(now);
-  container.append(label);
-  const weekday = new Intl.DateTimeFormat(locale(), { weekday: 'short' });
+  const node = container.closest('.hush-widget');
+  const monthLabel = node ? $('[data-cal="month"]', node) : null;
+  const yearLabel = node ? $('[data-cal="year"]', node) : null;
+  if (monthLabel) monthLabel.textContent = new Intl.DateTimeFormat(locale(), { month: 'long' }).format(shown);
+  if (yearLabel) yearLabel.textContent = String(year);
+  const todayButton = node ? $('[data-widget-action="cal-today"]', node) : null;
+  if (todayButton) todayButton.classList.toggle('is-away', offset !== 0);
+  const weekday = new Intl.DateTimeFormat(locale(), { weekday: 'narrow' });
   for (let index = 0; index < 7; index += 1) {
-    const head = el('span', 'hush-widget__calendar-head');
+    const head = el('span', `hw-cal-head${index >= 5 ? ' is-weekend' : ''}`);
     head.textContent = weekday.format(new Date(2024, 0, 1 + index));
     container.append(head);
   }
-  for (let index = 0; index < startOffset; index += 1) container.append(el('span', 'hush-widget__calendar-empty'));
-  for (let day = 1; day <= dayCount; day += 1) {
-    const cell = el('span', 'hush-widget__calendar-day');
-    cell.textContent = String(day);
-    if (day === now.getDate()) cell.classList.add('is-today');
+  // Full weeks: the days of the neighbouring months are shown faintly.
+  const previousDays = new Date(year, month, 0).getDate();
+  const cells = Math.ceil((startOffset + dayCount) / 7) * 7;
+  for (let index = 0; index < cells; index += 1) {
+    const day = index - startOffset + 1;
+    const outside = day < 1 || day > dayCount;
+    const label = day < 1 ? previousDays + day : day > dayCount ? day - dayCount : day;
+    const cell = el('span', 'hw-cal-day');
+    cell.textContent = String(label);
+    if (outside) cell.classList.add('is-outside');
+    if (index % 7 >= 5) cell.classList.add('is-weekend');
+    if (!outside && offset === 0 && day === today.getDate()) {
+      cell.classList.add('is-today');
+      cell.setAttribute('aria-current', 'date');
+    }
     container.append(cell);
   }
+  container.style.setProperty('--hw-cal-rows', String(cells / 7));
+}
+
+function taskSummary(widget) {
+  const items = Array.isArray(widget.data?.items) ? widget.data.items : [];
+  const done = items.filter((item) => item.done).length;
+  return { done, total: items.length };
+}
+
+function updateTaskSummary(node, widget) {
+  if (!node || !widget) return;
+  const { done, total } = taskSummary(widget);
+  const sub = $('[data-widget-role="task-summary"]', node);
+  if (sub) sub.textContent = !total ? t('Noch nichts zu tun.') : done === total ? t('Alles erledigt') : `${done} ${t('von')} ${total} ${t('erledigt')}`;
+  const ring = $('.hw-ring', node);
+  if (ring) ring.style.setProperty('--hw-ring', String(total ? done / total : 0));
+  node.classList.toggle('is-complete', total > 0 && done === total);
+}
+
+function noteStats(text) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean).length;
+  return words === 1 ? `1 ${t('Wort')}` : `${words} ${t('Wörter')}`;
 }
 
 function widgetMarkup(widget) {
   const data = widget.data || {};
-  const icon = WIDGET_ICONS[widget.type] || 'grid';
-  const title = escapeXml(widgetTitle(widget.type));
-  const removeLabel = escapeXml(t('Widget entfernen'));
-  const resizeLabel = escapeXml(t('Größe ändern'));
-  const head = `<div class="hush-widget__head" data-widget-role="drag"><span class="glyph" data-icon="${icon}"></span><strong>${title}</strong><button type="button" class="hush-widget__button" data-widget-action="remove" aria-label="${removeLabel}" title="${removeLabel}"><span class="glyph" data-icon="close"></span></button></div>`;
+  const resize = `<span class="hush-widget__resize" data-widget-role="resize" title="${escapeXml(t('Größe ändern'))}" aria-label="${escapeXml(t('Größe ändern'))}"></span>`;
+  // No widget has a close button: removing happens through the context menu
+  // (right click) or the settings, never by a stray click.
+  if (widget.type === 'music') return `${musicWidgetMarkup(musicMode(data))}${resize}`;
+  const label = (text) => escapeXml(t(text));
+  if (isSimpleWidget(widget.type, data)) return `${simpleWidgetMarkup(widget, label)}${resize}`;
   let body = '';
   if (widget.type === 'note') {
-    body = `<textarea class="hush-widget__note" data-widget-role="note" maxlength="4000" spellcheck="false" placeholder="${escapeXml(t('Gedanken, Notizen, Ideen …'))}" aria-label="${title}"></textarea>`;
+    body = `
+      <div class="hw hw--note" data-widget-role="drag">
+        <div class="hw-head"><span class="hw-badge"></span><span class="hw-label">${label('Notiz')}</span><span class="hw-meta" data-widget-role="note-count">${escapeXml(noteStats(data.text))}</span></div>
+        <textarea class="hw-note" data-widget-role="note" maxlength="4000" spellcheck="false" placeholder="${label('Gedanken, Notizen, Ideen …')}" aria-label="${label('Notiz')}"></textarea>
+      </div>`;
   } else if (widget.type === 'tasks') {
     const items = Array.isArray(data.items) ? data.items : [];
-    const taskRemoveLabel = escapeXml(t('Aufgabe entfernen'));
-    const rows = items.map((item) => `<div class="hush-widget__task${item.done ? ' is-done' : ''}" data-task-id="${escapeXml(item.id)}"><input type="checkbox" data-widget-role="task-check" ${item.done ? 'checked' : ''} aria-label="${escapeXml(t('Aufgabe erledigt'))}"><span>${escapeXml(item.text)}</span><button type="button" class="hush-widget__task-remove" data-task-action="remove" aria-label="${taskRemoveLabel}" title="${taskRemoveLabel}"><span class="glyph" data-icon="close"></span></button></div>`).join('');
-    body = `<div class="hush-widget__tasks" data-widget-role="tasks">${rows}</div><form class="hush-widget__task-form" data-widget-role="task-form"><input type="text" data-widget-role="task-input" maxlength="140" autocomplete="off" spellcheck="false" placeholder="${escapeXml(t('Neue Aufgabe'))}" aria-label="${escapeXml(t('Neue Aufgabe'))}"><button type="submit" class="settings-button settings-button--small" aria-label="${escapeXml(t('Aufgabe hinzufügen'))}"><span class="glyph" data-icon="plus"></span></button></form>`;
+    const rows = items.map((item) => `
+          <div class="hw-task${item.done ? ' is-done' : ''}" data-task-id="${escapeXml(item.id)}">
+            <label class="hw-check"><input type="checkbox" data-widget-role="task-check" ${item.done ? 'checked' : ''} aria-label="${label('Aufgabe erledigt')}"><span class="hw-check-box">${HW_ICONS.check}</span></label>
+            <span class="hw-task-text">${escapeXml(item.text)}</span>
+            <button type="button" class="hw-task-remove" data-task-action="remove" aria-label="${label('Aufgabe entfernen')}" title="${label('Aufgabe entfernen')}">${HW_ICONS.close}</button>
+          </div>`).join('');
+    body = `
+      <div class="hw hw--tasks" data-widget-role="drag">
+        <div class="hw-head hw-head--big">
+          <div class="hw-titles"><strong class="hw-title">${label('Aufgaben')}</strong><small class="hw-sub" data-widget-role="task-summary"></small></div>
+          <span class="hw-ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle class="hw-ring-track" cx="18" cy="18" r="15"/><circle class="hw-ring-bar" cx="18" cy="18" r="15" pathLength="100"/></svg>${HW_ICONS.check}</span>
+        </div>
+        <div class="hw-tasks" data-widget-role="tasks">${rows || `<p class="hw-empty">${label('Noch nichts zu tun.')}</p>`}</div>
+        <form class="hw-task-form" data-widget-role="task-form">
+          <button type="submit" class="hw-task-add" aria-label="${label('Aufgabe hinzufügen')}" title="${label('Aufgabe hinzufügen')}">${HW_ICONS.plus}</button>
+          <input type="text" data-widget-role="task-input" maxlength="140" autocomplete="off" spellcheck="false" placeholder="${label('Neue Aufgabe')}" aria-label="${label('Neue Aufgabe')}">
+        </form>
+      </div>`;
   } else if (widget.type === 'timer') {
-    const minutes = [5, 15, 25, 45, 60].map((value) => `<option value="${value}" ${Number(data.minutes) === value ? 'selected' : ''}>${value} ${escapeXml(t('Minuten'))}</option>`).join('');
-    body = `<div class="hush-widget__timer-display" data-widget-role="timer-display">${formatTimer(data.remaining)}</div><div class="hush-widget__timer-controls"><button type="button" class="settings-button settings-button--small" data-widget-action="timer-start">${escapeXml(t(data.running ? 'Pause' : 'Start'))}</button><button type="button" class="settings-button settings-button--small" data-widget-action="timer-reset">${escapeXml(t('Zurücksetzen'))}</button><select class="settings-select" data-widget-role="timer-minutes" aria-label="${escapeXml(t('Minuten'))}">${minutes}</select></div>`;
+    const presets = TIMER_PRESETS.map((value) => `<button type="button" class="hw-chip${Number(data.minutes) === value ? ' is-active' : ''}" data-widget-action="timer-preset" data-minutes="${value}" aria-pressed="${Number(data.minutes) === value}">${value}</button>`).join('');
+    body = `
+      <div class="hw hw--timer" data-widget-role="drag">
+        <div class="hw-head"><span class="hw-badge"></span><span class="hw-label">${label('Timer')}</span><span class="hw-meta" data-widget-role="timer-state"></span></div>
+        <div class="hw-timer-face">
+          <svg class="hw-timer-ring" viewBox="0 0 120 120" aria-hidden="true"><circle class="hw-timer-track" cx="60" cy="60" r="52"/><circle class="hw-timer-bar" cx="60" cy="60" r="52" pathLength="1000"/></svg>
+          <div class="hw-timer-center"><span class="hw-timer-display" data-widget-role="timer-display">${formatTimer(data.remaining)}</span><small class="hw-timer-unit">${label('Minuten')}</small></div>
+        </div>
+        <div class="hw-chips" role="group" aria-label="${label('Minuten')}">${presets}</div>
+        <div class="hw-timer-controls">
+          <button type="button" class="hw-round" data-widget-action="timer-reset" aria-label="${label('Zurücksetzen')}" title="${label('Zurücksetzen')}">${HW_ICONS.reset}</button>
+          <button type="button" class="hw-round hw-round--main" data-widget-action="timer-start" aria-label="${label(data.running ? 'Pause' : 'Start')}" title="${label(data.running ? 'Pause' : 'Start')}">${HW_ICONS[data.running ? 'pause' : 'play']}</button>
+        </div>
+      </div>`;
   } else if (widget.type === 'calendar') {
-    body = `<div class="hush-widget__calendar" data-widget-role="calendar"></div>`;
+    body = `
+      <div class="hw hw--calendar" data-widget-role="drag">
+        <div class="hw-head hw-head--big">
+          <div class="hw-titles hw-titles--row"><strong class="hw-title" data-cal="month"></strong><small class="hw-sub" data-cal="year"></small></div>
+          <div class="hw-cal-nav">
+            <button type="button" class="hw-icon" data-widget-action="cal-prev" aria-label="${label('Vorheriger Monat')}" title="${label('Vorheriger Monat')}">${HW_ICONS.prev}</button>
+            <button type="button" class="hw-icon hw-cal-today" data-widget-action="cal-today" aria-label="${label('Heute')}" title="${label('Heute')}"><i></i></button>
+            <button type="button" class="hw-icon" data-widget-action="cal-next" aria-label="${label('Nächster Monat')}" title="${label('Nächster Monat')}">${HW_ICONS.next}</button>
+          </div>
+        </div>
+        <div class="hw-cal-grid" data-widget-role="calendar"></div>
+      </div>`;
   } else if (widget.type === 'worldclock') {
-    const zones = WIDGET_TIMEZONES.map((zone) => `<option value="${escapeXml(zone)}" ${zone === data.zone ? 'selected' : ''}>${escapeXml(zone.replace(/_/g, ' '))}</option>`).join('');
-    body = `<div class="hush-widget__worldclock-time" data-widget-role="worldclock-time">--:--:--</div><div class="hush-widget__worldclock-zone" data-widget-role="worldclock-zone-label"></div><select class="settings-select" data-widget-role="worldclock-zone" aria-label="${escapeXml(t('Zeitzone'))}">${zones}</select>`;
+    const zones = WIDGET_TIMEZONES.map((zone) => `<option value="${escapeXml(zone)}" ${zone === data.zone ? 'selected' : ''}>${escapeXml(zoneCity(zone))}</option>`).join('');
+    const ticks = Array.from({ length: 12 }, (_, i) => `<line x1="50" y1="${i % 3 ? 8 : 6.5}" x2="50" y2="${i % 3 ? 11 : 13}" transform="rotate(${i * 30} 50 50)"/>`).join('');
+    body = `
+      <div class="hw hw--worldclock" data-widget-role="drag">
+        <div class="hw-wc-face" aria-hidden="true">
+          <svg viewBox="0 0 100 100">
+            <circle class="hw-wc-dial" cx="50" cy="50" r="47"/>
+            <g class="hw-wc-ticks">${ticks}</g>
+            <line class="hw-wc-hour" x1="50" y1="53" x2="50" y2="29"/>
+            <line class="hw-wc-minute" x1="50" y1="55" x2="50" y2="15"/>
+            <line class="hw-wc-second" x1="50" y1="58" x2="50" y2="12"/>
+            <circle class="hw-wc-pin" cx="50" cy="50" r="2.4"/>
+          </svg>
+        </div>
+        <div class="hw-wc-info">
+          <span class="hw-label">${label('Weltuhr')}</span>
+          <strong class="hw-wc-city" data-widget-role="worldclock-city">${escapeXml(zoneCity(data.zone))}</strong>
+          <span class="hw-wc-time" data-widget-role="worldclock-time">--:--</span>
+          <small class="hw-wc-diff" data-widget-role="worldclock-diff"></small>
+          <label class="hw-select">${HW_ICONS.globe}<select data-widget-role="worldclock-zone" aria-label="${label('Zeitzone')}">${zones}</select></label>
+        </div>
+      </div>`;
   }
-  return `${head}<div class="hush-widget__body">${body}</div><span class="hush-widget__resize" data-widget-role="resize" title="${resizeLabel}" aria-label="${resizeLabel}"></span>`;
+  return `${body}${resize}`;
+}
+
+/**
+ * The simple look: no colours, no rings or dials – plain text on the glass,
+ * like the widgets used to be, just tidier. Uses the same hooks as the full
+ * look, so every handler works for both.
+ */
+function simpleWidgetMarkup(widget, label) {
+  const data = widget.data || {};
+  if (widget.type === 'note') {
+    return `
+      <div class="hw hw--note hws" data-widget-role="drag">
+        <div class="hws-head"><span class="hws-label">${label('Notiz')}</span><span class="hws-meta" data-widget-role="note-count">${escapeXml(noteStats(data.text))}</span></div>
+        <textarea class="hws-note" data-widget-role="note" maxlength="4000" spellcheck="false" placeholder="${label('Gedanken, Notizen, Ideen …')}" aria-label="${label('Notiz')}"></textarea>
+      </div>`;
+  }
+  if (widget.type === 'tasks') {
+    const items = Array.isArray(data.items) ? data.items : [];
+    const rows = items.map((item) => `
+        <div class="hw-task hws-task${item.done ? ' is-done' : ''}" data-task-id="${escapeXml(item.id)}">
+          <label class="hws-check"><input type="checkbox" data-widget-role="task-check" ${item.done ? 'checked' : ''} aria-label="${label('Aufgabe erledigt')}"><span class="hws-check-box">${HW_ICONS.check}</span></label>
+          <span class="hw-task-text">${escapeXml(item.text)}</span>
+          <button type="button" class="hw-task-remove" data-task-action="remove" aria-label="${label('Aufgabe entfernen')}" title="${label('Aufgabe entfernen')}">${HW_ICONS.close}</button>
+        </div>`).join('');
+    return `
+      <div class="hw hw--tasks hws" data-widget-role="drag">
+        <div class="hws-head"><span class="hws-label">${label('Aufgaben')}</span><span class="hws-meta" data-widget-role="task-summary"></span></div>
+        <div class="hw-tasks hws-tasks" data-widget-role="tasks">${rows || `<p class="hws-empty">${label('Noch nichts zu tun.')}</p>`}</div>
+        <form class="hws-form" data-widget-role="task-form">
+          <input type="text" data-widget-role="task-input" maxlength="140" autocomplete="off" spellcheck="false" placeholder="${label('Neue Aufgabe')}" aria-label="${label('Neue Aufgabe')}">
+          <button type="submit" class="hws-icon" aria-label="${label('Aufgabe hinzufügen')}" title="${label('Aufgabe hinzufügen')}">${HW_ICONS.plus}</button>
+        </form>
+      </div>`;
+  }
+  if (widget.type === 'timer') {
+    const presets = TIMER_PRESETS.map((value) => `<button type="button" class="hws-preset${Number(data.minutes) === value ? ' is-active' : ''}" data-widget-action="timer-preset" data-minutes="${value}" aria-pressed="${Number(data.minutes) === value}">${value}</button>`).join('');
+    return `
+      <div class="hw hw--timer hws" data-widget-role="drag">
+        <div class="hws-head"><span class="hws-label">${label('Timer')}</span><span class="hws-meta" data-widget-role="timer-state"></span></div>
+        <div class="hws-timer-row">
+          <span class="hws-big" data-widget-role="timer-display">${formatTimer(data.remaining)}</span>
+          <div class="hws-buttons">
+            <button type="button" class="hws-icon" data-widget-action="timer-reset" aria-label="${label('Zurücksetzen')}" title="${label('Zurücksetzen')}">${HW_ICONS.reset}</button>
+            <button type="button" class="hws-icon hws-icon--main" data-widget-action="timer-start" aria-label="${label(data.running ? 'Pause' : 'Start')}" title="${label(data.running ? 'Pause' : 'Start')}">${HW_ICONS[data.running ? 'pause' : 'play']}</button>
+          </div>
+        </div>
+        <div class="hws-bar" aria-hidden="true"><i></i></div>
+        <div class="hws-presets" role="group" aria-label="${label('Minuten')}">${presets}<span class="hws-unit">${label('Min')}</span></div>
+      </div>`;
+  }
+  if (widget.type === 'calendar') {
+    return `
+      <div class="hw hw--calendar hws" data-widget-role="drag">
+        <div class="hws-head">
+          <span class="hws-month"><strong data-cal="month"></strong> <span data-cal="year"></span></span>
+          <span class="hws-nav">
+            <button type="button" class="hws-icon" data-widget-action="cal-prev" aria-label="${label('Vorheriger Monat')}" title="${label('Vorheriger Monat')}">${HW_ICONS.prev}</button>
+            <button type="button" class="hws-icon hws-today" data-widget-action="cal-today" aria-label="${label('Heute')}" title="${label('Heute')}"><i></i></button>
+            <button type="button" class="hws-icon" data-widget-action="cal-next" aria-label="${label('Nächster Monat')}" title="${label('Nächster Monat')}">${HW_ICONS.next}</button>
+          </span>
+        </div>
+        <div class="hw-cal-grid hws-cal" data-widget-role="calendar"></div>
+      </div>`;
+  }
+  if (widget.type === 'worldclock') {
+    const zones = WIDGET_TIMEZONES.map((zone) => `<option value="${escapeXml(zone)}" ${zone === data.zone ? 'selected' : ''}>${escapeXml(zoneCity(zone))}</option>`).join('');
+    return `
+      <div class="hw hw--worldclock hws" data-widget-role="drag">
+        <div class="hws-head"><span class="hws-label" data-widget-role="worldclock-city">${escapeXml(zoneCity(data.zone))}</span><span class="hws-meta" data-widget-role="worldclock-diff"></span></div>
+        <div class="hws-clock"><span class="hws-big" data-widget-role="worldclock-time">--:--</span><span class="hws-seconds" data-widget-role="worldclock-seconds">00</span></div>
+        <label class="hws-zone">${HW_ICONS.globe}<select data-widget-role="worldclock-zone" aria-label="${label('Zeitzone')}">${zones}</select></label>
+      </div>`;
+  }
+  return '';
 }
 
 function renderWidgets() {
@@ -4202,7 +5612,7 @@ function renderWidgets() {
     return;
   }
   state.widgets.forEach((widget, index) => {
-    const node = el('section', `hush-widget hush-widget--${widget.type}`);
+    const node = el('section', `hush-widget hush-widget--${widget.type}${isSimpleWidget(widget.type, widget.data) && widget.type !== 'music' ? ' hush-widget--simple' : ''}`);
     node.dataset.widgetId = widget.id;
     node.style.zIndex = String(index + 1);
     node.innerHTML = widgetMarkup(widget);
@@ -4210,11 +5620,87 @@ function renderWidgets() {
     refs.widgetLayer.append(node);
     const note = $('[data-widget-role="note"]', node);
     if (note) note.value = widget.data?.text || '';
-    if (widget.type === 'calendar') renderCalendar($('[data-widget-role="calendar"]', node));
+    if (widget.type === 'calendar') renderCalendar($('[data-widget-role="calendar"]', node), 0);
+    if (widget.type === 'tasks') updateTaskSummary(node, widget);
   });
   hydrateIcons(refs.widgetLayer);
   applyWidgetVisibility();
   tickWidgets();
+  syncMusicWidgets();
+}
+
+// Recently played tracks, shared by the music widget, the player panel and
+// the settings.
+let recentStoreInstance = null;
+function recentStore() {
+  if (!recentStoreInstance) {
+    recentStoreInstance = createRecentStore();
+    recentStoreInstance.subscribe(() => syncRecentSettings());
+    recentStoreInstance.ready.then(() => syncRecentSettings());
+  }
+  return recentStoreInstance;
+}
+
+function syncRecentSettings() {
+  if (!recentStoreInstance || !refs.setRecentSongs) return;
+  const { limit, items } = recentStoreInstance.get();
+  if (document.activeElement !== refs.setRecentSongs) refs.setRecentSongs.value = String(limit);
+  if (refs.setRecentSongsValue) refs.setRecentSongsValue.textContent = `${Number(refs.setRecentSongs.value)} ${t('Titel')}`;
+  if (refs.clearRecentSongs) refs.clearRecentSongs.disabled = !items.length;
+}
+
+// Without the extension (local preview) the page records what plays.
+function recordRecentFromView(view) {
+  const store = recentStore();
+  if (!store.recordsHere || !view?.url || view.status !== 'playing') return;
+  store.record({ url: view.url, title: view.title || '', artist: view.artist || '', thumb: view.thumbnail || '' });
+}
+
+let musicWidgets = null;
+function syncMusicWidgets() {
+  if (!refs.widgetLayer) return;
+  musicWidgets ||= createMusicWidgets({
+    layer: refs.widgetLayer,
+    client: () => (state.settings.playerEnabled ? player.client : null),
+    feed: player.feed,
+    t,
+    openPanel: () => togglePlayer(true),
+    getData: (id) => findWidget(id)?.data || null,
+    setData: (id, data) => {
+      const widget = findWidget(id);
+      if (!widget) return;
+      widget.data = data;
+      persist();
+    },
+    reducedMotion: () => !state.settings.animations || prefersReducedMotion(),
+    recent: recentStore()
+  });
+  musicWidgets.sync();
+}
+
+/** Wall-clock parts of `date` in `zone`. */
+function zoneParts(date, zone) {
+  const parts = {};
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+  }).formatToParts(date).forEach((part) => { parts[part.type] = Number(part.value); });
+  if (parts.hour === 24) parts.hour = 0;
+  return parts;
+}
+
+function zoneDifference(date, zone) {
+  const there = zoneParts(date, zone);
+  const thereMs = Date.UTC(there.year, there.month - 1, there.day, there.hour, there.minute);
+  const hereMs = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), date.getHours(), date.getMinutes());
+  const minutes = Math.round((thereMs - hereMs) / 60000);
+  const hereDay = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const thereDay = Date.UTC(there.year, there.month - 1, there.day);
+  const dayShift = Math.round((thereDay - hereDay) / 86400000);
+  const day = dayShift > 0 ? t('Morgen') : dayShift < 0 ? t('Gestern') : t('Heute');
+  if (!minutes) return `${day}, ${t('gleiche Zeit')}`;
+  const hours = Math.abs(minutes) / 60;
+  const amount = Number.isInteger(hours) ? String(hours) : hours.toFixed(1).replace('.', locale().startsWith('en') ? '.' : ',');
+  return `${day}, ${minutes > 0 ? '+' : '−'}${amount} ${t('Std.')}`;
 }
 
 function updateWorldClocks() {
@@ -4222,17 +5708,42 @@ function updateWorldClocks() {
   $$('.hush-widget--worldclock', refs.widgetLayer).forEach((node) => {
     const widget = findWidget(node.dataset.widgetId);
     const zone = WIDGET_TIMEZONES.includes(widget?.data?.zone) ? widget.data.zone : WIDGET_TIMEZONES[0];
-    const time = $('[data-widget-role="worldclock-time"]', node);
-    const label = $('[data-widget-role="worldclock-zone-label"]', node);
-    try {
-      if (time) time.textContent = new Intl.DateTimeFormat(locale(), {
-        timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-      }).format(now);
-    } catch {
-      if (time) time.textContent = '--:--:--';
-    }
-    if (label) label.textContent = zone.replace(/_/g, ' ');
+    paintWorldClock(node, zone, now);
   });
+}
+
+function paintWorldClock(node, zone, now) {
+  {
+    const time = $('[data-widget-role="worldclock-time"]', node);
+    const city = $('[data-widget-role="worldclock-city"]', node);
+    const diff = $('[data-widget-role="worldclock-diff"]', node);
+    try {
+      const parts = zoneParts(now, zone);
+      if (time) {
+        // "8:03" big, "PM" small – so the time stays on one line.
+        const formatted = new Intl.DateTimeFormat(locale(), { timeZone: zone, hour: 'numeric', minute: '2-digit' }).formatToParts(now);
+        const main = formatted.filter((part) => part.type !== 'dayPeriod').map((part) => part.value).join('').trim();
+        const period = formatted.find((part) => part.type === 'dayPeriod')?.value || '';
+        const key = `${main}|${period}`;
+        if (time.dataset.value !== key) {
+          time.dataset.value = key;
+          time.textContent = main;
+          if (period) time.append(el('small', 'hw-wc-period', period));
+        }
+      }
+      if (diff) diff.textContent = zoneDifference(now, zone);
+      const secondsLabel = $('[data-widget-role="worldclock-seconds"]', node);
+      if (secondsLabel) secondsLabel.textContent = String(parts.second).padStart(2, '0');
+      const seconds = parts.second + now.getMilliseconds() / 1000;
+      node.style.setProperty('--hw-h', `${((parts.hour % 12) + parts.minute / 60) * 30}deg`);
+      node.style.setProperty('--hw-m', `${(parts.minute + seconds / 60) * 6}deg`);
+      node.style.setProperty('--hw-s', `${Math.floor(seconds) * 6}deg`);
+      node.classList.toggle('is-night', parts.hour < 6 || parts.hour >= 19);
+    } catch {
+      if (time) time.textContent = '--:--';
+    }
+    if (city) city.textContent = zoneCity(zone);
+  }
 }
 
 function tickWidgets() {
@@ -4257,10 +5768,7 @@ function tickWidgets() {
         }
       }
       const node = nodes.find((item) => item.dataset.widgetId === widget.id);
-      const display = node ? $('[data-widget-role="timer-display"]', node) : null;
-      if (display) display.textContent = formatTimer(data.remaining);
-      const startButton = node ? $('[data-widget-action="timer-start"]', node) : null;
-      if (startButton) startButton.textContent = t(data.running ? 'Pause' : 'Start');
+      if (node) renderTimerNode(node, data);
     } else if (widget.type === 'worldclock') {
       anyClock = true;
     }
@@ -4268,6 +5776,35 @@ function tickWidgets() {
   updateWorldClocks();
   if (anyRunning) widgetTimerId = setTimeout(tickWidgets, 250);
   else if (anyClock) widgetTimerId = setTimeout(tickWidgets, 1000);
+}
+
+function renderTimerNode(node, data) {
+  const display = $('[data-widget-role="timer-display"]', node);
+  if (display) display.textContent = formatTimer(data.remaining);
+  const total = Math.max(1, data.minutes * 60);
+  const fraction = clamp(data.remaining / total, 0, 1);
+  node.style.setProperty('--hw-timer', fraction.toFixed(4));
+  const finished = !data.running && data.remaining <= 0;
+  node.classList.toggle('is-running', !!data.running);
+  node.classList.toggle('is-finished', finished);
+  const stateLabel = $('[data-widget-role="timer-state"]', node);
+  if (stateLabel) stateLabel.textContent = t(data.running ? 'Läuft' : finished ? 'Fertig' : data.remaining < total ? 'Pausiert' : 'Bereit');
+  const startButton = $('[data-widget-action="timer-start"]', node);
+  if (startButton) {
+    const key = data.running ? 'pause' : 'play';
+    if (startButton.dataset.icon !== key) {
+      startButton.dataset.icon = key;
+      startButton.innerHTML = HW_ICONS[key];
+    }
+    const text = t(data.running ? 'Pause' : 'Start');
+    startButton.title = text;
+    startButton.setAttribute('aria-label', text);
+  }
+  $$('[data-widget-action="timer-preset"]', node).forEach((chip) => {
+    const on = Number(chip.dataset.minutes) === data.minutes;
+    chip.classList.toggle('is-active', on);
+    chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 
 function startWidgetTimer(widget) {
@@ -4287,7 +5824,7 @@ function startWidgetTimer(widget) {
 
 function resetWidgetTimer(widget, minutes) {
   const data = widget.data;
-  if (minutes !== undefined) data.minutes = [5, 15, 25, 45, 60].includes(Number(minutes)) ? Number(minutes) : 25;
+  if (minutes !== undefined) data.minutes = TIMER_PRESETS.includes(Number(minutes)) ? Number(minutes) : 25;
   data.remaining = data.minutes * 60;
   data.running = false;
   data.endsAt = null;
@@ -4299,27 +5836,139 @@ function findWidget(id) {
   return state.widgets.find((widget) => widget.id === id) || null;
 }
 
-function addWidget(type) {
+/**
+ * @param {string} type
+ * @param {{mode?: string, at?: {x: number, y: number}}} [options]
+ *   mode: look of a music widget; at: viewport point the widget is centred on
+ *   (when it was dragged out of the widget gallery).
+ */
+/**
+ * A spot for a new widget that covers no other widget, desktop icon, the
+ * clock or the dock. Searches from the top right, column by column, the way
+ * a fresh widget is expected to show up. Returns pixels, or null when the
+ * screen is full (then the caller falls back to a small cascade).
+ */
+function freeWidgetSpot(size, vw, vh) {
+  if (!vw || !vh || size.w > vw - 32 || size.h > vh - 32) return null;
+  const gap = 16;
+  const blocked = state.widgets.map((widget) => ({
+    left: widget.x * vw, top: widget.y * vh, right: widget.x * vw + widget.w, bottom: widget.y * vh + widget.h
+  }));
+  const add = (rect, pad = 0) => {
+    if (rect && rect.width && rect.height) blocked.push({ left: rect.left - pad, top: rect.top - pad, right: rect.right + pad, bottom: rect.bottom + pad });
+  };
+  add(refs.clockDisplay?.getBoundingClientRect(), 8);
+  add(refs.dockWrap?.getBoundingClientRect(), 8);
+  $$('.desktop-icon', refs.desktopIcons).forEach((icon) => add(icon.getBoundingClientRect(), 4));
+  const fits = (x, y) => blocked.every((b) => x + size.w + gap <= b.left || x >= b.right + gap || y + size.h + gap <= b.top || y >= b.bottom + gap);
+  const stepPx = 24;
+  const margin = 24;
+  for (let x = vw - size.w - margin; x >= margin; x -= stepPx) {
+    for (let y = margin; y + size.h <= vh - margin; y += stepPx) {
+      if (fits(x, y)) return { x: Math.round(x), y: Math.round(y) };
+    }
+  }
+  return null;
+}
+
+function addWidget(type, options = {}) {
   if (!WIDGET_TYPES.includes(type)) type = 'note';
   if (state.widgets.length >= 12) {
     setWidgetsStatus(t('Maximal 12 Widgets'));
-    return;
+    return null;
   }
-  const size = WIDGET_DEFAULT_SIZES[type];
+  const data = defaultWidgetData(type);
+  // Simple by default; 'full' (or 'vinyl' for music) asks for the full look.
+  const wantsFull = options.mode === 'full' || options.mode === 'vinyl';
+  if (!wantsFull) {
+    if (type === 'music') data.mode = 'simple';
+    else data.look = 'simple';
+  }
+  const size = widgetDefaultSize(type, data);
   const step = state.widgets.length % 4;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const at = options.at && Number.isFinite(options.at.x) && Number.isFinite(options.at.y) ? options.at : null;
+  const free = at ? null : freeWidgetSpot(size, vw, vh);
   const widget = {
     id: uid('widget'),
     type,
-    x: clamp(0.68 + step * 0.035, 0, 0.86),
-    y: clamp(0.16 + step * 0.045, 0, 0.72),
+    x: at ? clamp((at.x - size.w / 2) / vw, 0, 0.94) : free ? free.x / vw : clamp((type === 'music' ? 0.52 : 0.68) + step * 0.035, 0, 0.86),
+    y: at ? clamp((at.y - size.h / 2) / vh, 0, 0.86) : free ? free.y / vh : clamp(0.16 + step * 0.045, 0, 0.72),
     w: size.w,
     h: size.h,
-    data: defaultWidgetData(type)
+    data
   };
   state.widgets.push(widget);
+  if (!state.settings.widgetsEnabled) updateSettings({ widgetsEnabled: true });
   persist();
   renderWidgets();
   syncWidgetsPane();
+  const node = $$('.hush-widget', refs.widgetLayer).find((n) => n.dataset.widgetId === widget.id);
+  if (node && state.settings.animations && !prefersReducedMotion()) {
+    node.classList.add('is-arriving');
+    setTimeout(() => node.classList.remove('is-arriving'), 520);
+  }
+  return widget;
+}
+
+/** Switches a music widget between the record player and the simple look. */
+function setMusicWidgetMode(id, mode) {
+  const widget = findWidget(id);
+  if (!widget || widget.type !== 'music') return;
+  const next = mode === 'simple' ? 'simple' : 'vinyl';
+  if (musicMode(widget.data) === next) return;
+  widget.data = { ...sanitizeMusicWidgetData(widget.data), mode: next };
+  const size = widgetDefaultSize('music', widget.data);
+  widget.w = size.w;
+  widget.h = size.h;
+  persist();
+  renderWidgets();
+}
+
+/** Switches a (non-music) widget between the full and the simple look. */
+function setWidgetLook(id, simple) {
+  const widget = findWidget(id);
+  if (!widget || widget.type === 'music') return;
+  if (isSimpleWidget(widget.type, widget.data) === simple) return;
+  const data = { ...(widget.data || {}) };
+  if (simple) data.look = 'simple';
+  else delete data.look;
+  widget.data = data;
+  const size = widgetDefaultSize(widget.type, data);
+  widget.w = size.w;
+  widget.h = size.h;
+  persist();
+  renderWidgets();
+}
+
+function showWidgetContextMenu(x, y, widget) {
+  const items = [];
+  if (widget.type === 'music') {
+    const simple = musicMode(widget.data) === 'simple';
+    items.push(simple
+      ? { label: 'Plattenspieler-Ansicht', icon: 'player', action: () => setMusicWidgetMode(widget.id, 'vinyl') }
+      : { label: 'Einfache Ansicht', icon: 'player', action: () => setMusicWidgetMode(widget.id, 'simple') });
+    items.push({ label: 'Player öffnen', icon: 'player', action: () => togglePlayer(true) });
+    items.push({ separator: true });
+  } else {
+    const simple = isSimpleWidget(widget.type, widget.data);
+    items.push(simple
+      ? { label: 'Volle Ansicht', icon: 'widgets', action: () => setWidgetLook(widget.id, false) }
+      : { label: 'Einfache Ansicht', icon: 'widgets', action: () => setWidgetLook(widget.id, true) });
+    items.push({ separator: true });
+  }
+  items.push({ label: 'Standardgröße', icon: 'grid', action: () => {
+    const size = widgetDefaultSize(widget.type, widget.data);
+    widget.w = size.w;
+    widget.h = size.h;
+    persist();
+    renderWidgets();
+  } });
+  items.push({ label: 'Widgets …', icon: 'widgets', action: openWidgetsSettings });
+  items.push({ separator: true });
+  items.push({ label: 'Widget entfernen', icon: 'trash', danger: true, action: () => removeWidget(widget.id) });
+  showContextMenu(x, y, items);
 }
 
 function removeWidget(id) {
@@ -4349,18 +5998,244 @@ function syncWidgetsPane() {
   if (enabled) enabled.checked = state.settings.widgetsEnabled;
   const count = $('[data-widget-role="count"]', pane);
   if (count) count.textContent = String(state.widgets.length);
-  const type = $('[data-widget-role="type"]', pane);
-  if (type && !WIDGET_TYPES.includes(type.value)) type.value = 'note';
+  const full = state.widgets.length >= 12;
+  $$('.wg-card', pane).forEach((card) => card.classList.toggle('is-disabled', full));
+  updateGalleryNav(pane);
+}
+
+// --- Widget gallery -------------------------------------------------------
+
+function galleryPreviewWidget(entry) {
+  const data = defaultWidgetData(entry.type);
+  if (entry.type === 'music') data.mode = entry.mode === 'simple' ? 'simple' : 'vinyl';
+  else if (entry.mode === 'simple') data.look = 'simple';
+  if (entry.type === 'note') data.text = t('Ideen fürs Wochenende:\n– Bücher zurückbringen\n– Neue Platte anhören');
+  if (entry.type === 'tasks') {
+    data.items = [
+      { id: 'p1', text: t('Einkaufen'), done: true },
+      { id: 'p2', text: t('Mails beantworten'), done: false },
+      { id: 'p3', text: t('Laufen gehen'), done: false }
+    ];
+  }
+  if (entry.type === 'timer') data.remaining = 18 * 60;
+  if (entry.type === 'worldclock') data.zone = 'Asia/Tokyo';
+  const size = widgetDefaultSize(entry.type, data);
+  return { id: `preview-${entry.type}-${entry.mode || ''}`, type: entry.type, x: 0, y: 0, w: size.w, h: size.h, data };
+}
+
+/** A real widget, filled with sample content; used for previews and the drag ghost. */
+function buildWidgetPreview(entry) {
+  const widget = galleryPreviewWidget(entry);
+  const node = el('section', `hush-widget hush-widget--${widget.type}${isSimpleWidget(widget.type, widget.data) && widget.type !== 'music' ? ' hush-widget--simple' : ''} is-preview`);
+  node.style.width = `${widget.w}px`;
+  node.style.height = `${widget.h}px`;
+  node.innerHTML = widgetMarkup(widget);
+  node.inert = true;
+  node.setAttribute('aria-hidden', 'true');
+  const note = $('[data-widget-role="note"]', node);
+  if (note) note.value = widget.data.text;
+  if (widget.type === 'calendar') renderCalendar($('[data-widget-role="calendar"]', node), 0);
+  if (widget.type === 'tasks') updateTaskSummary(node, widget);
+  if (widget.type === 'timer') renderTimerNode(node, widget.data);
+  if (widget.type === 'worldclock') paintWorldClock(node, widget.data.zone, new Date());
+  if (widget.type === 'music') {
+    node.classList.add('is-playing');
+    node.style.setProperty('--mw-spin', '28deg');
+    const set = (selector, text) => { const target = $(selector, node); if (target) target.textContent = text; };
+    set('.mw-title', t('Lieblingssong'));
+    set('.mw-sub', `${t('Künstler')} · YouTube`);
+    set('[data-music-role="elapsed"]', '1:24');
+    set('[data-music-role="total"]', '3:52');
+    const seek = $('.mw-seek', node);
+    if (seek) { seek.value = '360'; seek.style.setProperty('--progress', '36%'); }
+    const play = $('[data-music-action="play"]', node);
+    if (play) play.innerHTML = PLAYER_ICONS.pause;
+  }
+  hydrateIcons(node);
+  return { node, widget };
+}
+
+const GALLERY_STAGE = Object.freeze({ w: 176, h: 112 });
+
+function renderWidgetGallery(pane) {
+  const scroller = $('[data-widget-role="gallery-scroller"]', pane);
+  if (!scroller) return;
+  scroller.innerHTML = '';
+  WIDGET_GALLERY.forEach((entry) => {
+    const card = el('div', 'wg-card');
+    card.setAttribute('role', 'listitem');
+    card.tabIndex = 0;
+    card.dataset.galleryType = entry.type;
+    if (entry.mode) card.dataset.galleryMode = entry.mode;
+    const name = `${t(entry.label)}${entry.hint ? ` – ${t(entry.hint)}` : ''}`;
+    card.setAttribute('aria-label', `${name}: ${t('auf den Desktop ziehen oder klicken')}`);
+    card.title = card.getAttribute('aria-label');
+    const stage = el('div', 'wg-stage');
+    const { node, widget } = buildWidgetPreview(entry);
+    const scale = Math.min(GALLERY_STAGE.w / widget.w, GALLERY_STAGE.h / widget.h);
+    const mini = el('div', 'wg-mini');
+    mini.style.width = `${widget.w}px`;
+    mini.style.height = `${widget.h}px`;
+    mini.style.setProperty('--wg-scale', scale.toFixed(4));
+    mini.append(node);
+    stage.append(mini);
+    const caption = el('div', 'wg-caption');
+    caption.append(el('strong', '', t(entry.label)), el('small', '', t(entry.hint)));
+    const plus = el('span', 'wg-plus');
+    plus.innerHTML = HW_ICONS.plus;
+    card.append(stage, caption, plus);
+    scroller.append(card);
+  });
+  syncWidgetsPane();
+}
+
+function updateGalleryNav(pane) {
+  const scroller = $('[data-widget-role="gallery-scroller"]', pane);
+  if (!scroller) return;
+  const max = scroller.scrollWidth - scroller.clientWidth - 2;
+  $$('[data-gallery-nav]', pane).forEach((button) => {
+    const dir = Number(button.dataset.galleryNav);
+    button.disabled = dir < 0 ? scroller.scrollLeft <= 2 : scroller.scrollLeft >= max;
+  });
+}
+
+let galleryDrag = null;
+
+function startGalleryDrag(event, card, pane) {
+  if (event.button !== 0 || galleryDrag) return;
+  const entry = { type: card.dataset.galleryType, mode: card.dataset.galleryMode || '' };
+  galleryDrag = { entry, card, pane, startX: event.clientX, startY: event.clientY, pointerId: event.pointerId, active: false, ghost: null, outside: false, x: event.clientX, y: event.clientY, scale: 0.4, raf: 0 };
+
+  const window_ = () => refs.settingsWindow;
+  const begin = () => {
+    const { node, widget } = buildWidgetPreview(entry);
+    node.classList.remove('is-preview');
+    node.classList.add('is-ghost');
+    const ghost = el('div', 'wg-ghost');
+    ghost.append(node);
+    ghost.style.width = `${widget.w}px`;
+    ghost.style.height = `${widget.h}px`;
+    document.body.append(ghost);
+    galleryDrag.ghost = ghost;
+    galleryDrag.widget = widget;
+    galleryDrag.mini = Math.min(GALLERY_STAGE.w / widget.w, GALLERY_STAGE.h / widget.h);
+    galleryDrag.scale = galleryDrag.mini;
+    galleryDrag.active = true;
+    card.classList.add('is-source');
+    document.body.classList.add('is-gallery-dragging');
+    hideContextMenu();
+    paint();
+  };
+  const paint = () => {
+    const d = galleryDrag;
+    if (!d?.ghost) return;
+    d.raf = 0;
+    const target = d.outside ? 1 : d.mini * 1.1;
+    d.scale += (target - d.scale) * 0.28;
+    const w = d.widget.w;
+    const h = d.widget.h;
+    d.ghost.style.transform = `translate3d(${(d.x - w / 2).toFixed(1)}px, ${(d.y - h / 2).toFixed(1)}px, 0) scale(${d.scale.toFixed(4)})`;
+    if (Math.abs(target - d.scale) > 0.002) d.raf = requestAnimationFrame(paint);
+  };
+  const move = (moveEvent) => {
+    const d = galleryDrag;
+    if (!d || moveEvent.pointerId !== d.pointerId) return;
+    d.x = moveEvent.clientX;
+    d.y = moveEvent.clientY;
+    if (!d.active) {
+      if (Math.hypot(d.x - d.startX, d.y - d.startY) < 6) return;
+      begin();
+    }
+    moveEvent.preventDefault();
+    const rect = window_()?.getBoundingClientRect();
+    const outside = !rect || d.x < rect.left || d.x > rect.right || d.y < rect.top || d.y > rect.bottom;
+    if (outside !== d.outside) {
+      d.outside = outside;
+      document.body.classList.toggle('is-gallery-outside', outside);
+    }
+    if (!d.raf) d.raf = requestAnimationFrame(paint);
+  };
+  const end = (endEvent) => {
+    const d = galleryDrag;
+    if (!d || endEvent.pointerId !== d.pointerId) return;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    cancelAnimationFrame(d.raf);
+    galleryDrag = null;
+    card.classList.remove('is-source');
+    document.body.classList.remove('is-gallery-dragging', 'is-gallery-outside');
+    if (!d.active) return; // a plain click; handled by the click listener
+    state.suppressClickUntil = performance.now() + 300;
+    const ghost = d.ghost;
+    if (endEvent.type === 'pointerup' && d.outside) {
+      const added = addWidget(d.entry.type, { mode: d.entry.mode, at: { x: d.x, y: d.y } });
+      ghost.remove();
+      if (added) setWidgetsStatus(`${t(widgetTitle(d.entry.type))} ${t('hinzugefügt')}`);
+    } else {
+      ghost.classList.add('is-cancel');
+      setTimeout(() => ghost.remove(), 220);
+    }
+  };
+  window.addEventListener('pointermove', move, { passive: false });
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
+
+function addFromGallery(card) {
+  if (!card || card.classList.contains('is-disabled')) return;
+  const added = addWidget(card.dataset.galleryType, { mode: card.dataset.galleryMode || '' });
+  if (added) setWidgetsStatus(`${widgetTitle(card.dataset.galleryType)} ${t('hinzugefügt')}`);
 }
 
 function bindWidgetsPane(pane) {
+  renderWidgetGallery(pane);
+  const scroller = $('[data-widget-role="gallery-scroller"]', pane);
+  scroller?.addEventListener('scroll', () => updateGalleryNav(pane), { passive: true });
+  // A normal mouse wheel scrolls the gallery sideways.
+  scroller?.addEventListener('wheel', (event) => {
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    const max = scroller.scrollWidth - scroller.clientWidth;
+    if (max <= 0) return;
+    const next = clamp(scroller.scrollLeft + event.deltaY, 0, max);
+    if (next === scroller.scrollLeft) return;
+    event.preventDefault();
+    scroller.scrollLeft = next;
+  }, { passive: false });
+  scroller?.addEventListener('pointerdown', (event) => {
+    const card = event.target.closest('.wg-card');
+    if (!card || card.classList.contains('is-disabled')) return;
+    startGalleryDrag(event, card, pane);
+  });
+  scroller?.addEventListener('keydown', (event) => {
+    const card = event.target.closest('.wg-card');
+    if (!card) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      addFromGallery(card);
+    } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      const sibling = event.key === 'ArrowRight' ? card.nextElementSibling : card.previousElementSibling;
+      sibling?.focus();
+      sibling?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    }
+  });
+  document.addEventListener('hush:localechange', () => renderWidgetGallery(pane));
   pane.addEventListener('click', (event) => {
+    const nav = event.target.closest('[data-gallery-nav]');
+    if (nav && scroller) {
+      scroller.scrollBy({ left: Number(nav.dataset.galleryNav) * scroller.clientWidth * 0.8, behavior: 'smooth' });
+      return;
+    }
+    const card = event.target.closest('.wg-card');
+    if (card) {
+      if (performance.now() < state.suppressClickUntil) return;
+      addFromGallery(card);
+      return;
+    }
     const action = event.target.closest('[data-widget-action]')?.dataset.widgetAction;
     if (!action) return;
-    if (action === 'add') {
-      const type = $('[data-widget-role="type"]', pane)?.value || 'note';
-      addWidget(type);
-    } else if (action === 'reset') {
+    if (action === 'reset') {
       resetWidgets();
     } else if (action === 'export') {
       exportBackup();
@@ -4390,7 +6265,7 @@ function findSpace(id) {
 
 function sanitizeSpaces(raw, activeId, fallback = {}) {
   const fallbackSettings = sanitizeSettings(fallback.settings || {});
-  fallbackSettings.settingsVersion = 12;
+  fallbackSettings.settingsVersion = 14;
   const fallbackDesktop = sanitizeShortcuts(fallback.desktop, 'desktop') || [];
   const fallbackPinned = sanitizeShortcuts(fallback.pinned, 'pinned') || [];
   const fallbackWidgets = sanitizeWidgets(fallback.widgets) || [];
@@ -4435,7 +6310,7 @@ function captureActiveSpace() {
   const space = activeSpace();
   if (!space) return;
   space.settings = clone(state.settings);
-  space.settings.settingsVersion = 12;
+  space.settings.settingsVersion = 14;
   space.desktop = clone(state.desktop);
   space.pinned = clone(state.pinned);
   space.widgets = clone(state.widgets);
@@ -4703,13 +6578,24 @@ function bindWidgetEvents() {
   refs.widgetLayer.addEventListener('change', onWidgetChange);
   refs.widgetLayer.addEventListener('submit', onWidgetSubmit);
   refs.widgetLayer.addEventListener('click', onWidgetClick);
+  refs.widgetLayer.addEventListener('contextmenu', (event) => {
+    const node = event.target.closest('.hush-widget');
+    if (!node) return;
+    // Text fields keep the browser's own menu (copy, paste, spelling).
+    if (event.target.closest('textarea, input[type="text"]')) return;
+    const widget = findWidget(node.dataset.widgetId);
+    if (!widget) return;
+    event.preventDefault();
+    event.stopPropagation();
+    showWidgetContextMenu(event.clientX, event.clientY, widget);
+  });
 }
 
 function onWidgetPointerDown(event) {
   if (event.button !== 0) return;
   const node = event.target.closest('.hush-widget');
   if (!node) return;
-  if (event.target.closest('button, input, textarea, select')) return;
+  if (event.target.closest('button, input, textarea, select, label, a')) return;
   const resize = event.target.closest('[data-widget-role="resize"]');
   const dragHandle = event.target.closest('[data-widget-role="drag"]');
   if (!resize && !dragHandle) return;
@@ -4741,16 +6627,21 @@ function onWidgetPointerMove(event) {
     widget.x = clamp(widgetDrag.x + (event.clientX - widgetDrag.startX) / (window.innerWidth || 1280), 0, 0.94);
     widget.y = clamp(widgetDrag.y + (event.clientY - widgetDrag.startY) / (window.innerHeight || 720), 0, 0.86);
   } else {
-    widget.w = Math.round(clamp(widgetDrag.w + event.clientX - widgetDrag.startX, WIDGET_MIN_W, Math.min(WIDGET_MAX_W, (window.innerWidth || 1280) - 32)));
-    widget.h = Math.round(clamp(widgetDrag.h + event.clientY - widgetDrag.startY, WIDGET_MIN_H, Math.min(WIDGET_MAX_H, (window.innerHeight || 720) - 70)));
+    widget.w = Math.round(clamp(widgetDrag.w + event.clientX - widgetDrag.startX, widgetMinW(widget.type, widget.data), Math.min(WIDGET_MAX_W, (window.innerWidth || 1280) - 32)));
+    widget.h = Math.round(clamp(widgetDrag.h + event.clientY - widgetDrag.startY, widgetMinH(widget.type, widget.data), Math.min(WIDGET_MAX_H, (window.innerHeight || 720) - 70)));
   }
   positionWidgetNode(widgetDrag.node, widget);
+  if (widgetGridOn()) showWidgetSnapGhost(widget);
 }
 
 function onWidgetPointerUp() {
   if (!widgetDrag) return;
-  widgetDrag.node.classList.remove('is-moving');
+  const { node, id } = widgetDrag;
+  node.classList.remove('is-moving');
   widgetDrag = null;
+  hideWidgetSnapGhost();
+  const widget = findWidget(id);
+  if (widget && widgetGridOn()) glideWidgetNode(node, widget);
   window.removeEventListener('pointermove', onWidgetPointerMove);
   window.removeEventListener('pointerup', onWidgetPointerUp);
   window.removeEventListener('pointercancel', onWidgetPointerUp);
@@ -4767,6 +6658,8 @@ function onWidgetInput(event) {
   if (!widget) return;
   if (role === 'note') {
     widget.data.text = String(target.value || '').slice(0, 4000);
+    const count = $('[data-widget-role="note-count"]', node);
+    if (count) count.textContent = noteStats(widget.data.text);
     persist();
   }
 }
@@ -4782,7 +6675,8 @@ function onWidgetChange(event) {
     const task = widget.data.items?.find((item) => item.id === taskId);
     if (!task) return;
     task.done = target.checked;
-    target.closest('.hush-widget__task')?.classList.toggle('is-done', task.done);
+    target.closest('.hw-task')?.classList.toggle('is-done', task.done);
+    updateTaskSummary(node, widget);
     persist();
   } else if (role === 'timer-minutes') {
     resetWidgetTimer(widget, target.value);
@@ -4806,10 +6700,16 @@ function onWidgetSubmit(event) {
     const text = String(input?.value || '').trim().slice(0, 140);
     if (!text) return;
     if (!Array.isArray(widget.data.items)) widget.data.items = [];
+    if (widget.data.items.length >= 40) return;
     widget.data.items.push({ id: uid('task'), text, done: false });
     input.value = '';
     persist();
     renderWidgets();
+    // Keep typing: the list was rebuilt, so focus the new input again.
+    const fresh = $$('.hush-widget', refs.widgetLayer).find((n) => n.dataset.widgetId === widget.id);
+    $('[data-widget-role="task-input"]', fresh)?.focus();
+    const list = $('[data-widget-role="tasks"]', fresh);
+    if (list) list.scrollTop = list.scrollHeight;
   }
 }
 
@@ -4837,6 +6737,13 @@ function onWidgetClick(event) {
     startWidgetTimer(widget);
   } else if (action === 'timer-reset') {
     resetWidgetTimer(widget);
+  } else if (action === 'timer-preset') {
+    resetWidgetTimer(widget, event.target.closest('[data-minutes]')?.dataset.minutes);
+  } else if (action === 'cal-prev' || action === 'cal-next' || action === 'cal-today') {
+    const current = Number(node.dataset.calOffset) || 0;
+    const offset = action === 'cal-today' ? 0 : clamp(current + (action === 'cal-next' ? 1 : -1), -120, 120);
+    node.dataset.calOffset = String(offset);
+    renderCalendar($('[data-widget-role="calendar"]', node), offset);
   }
 }
 
@@ -4872,6 +6779,31 @@ function cacheRefs() {
     arrangeIcons: $('#arrangeIcons'),
     clearDesktop: $('#clearDesktop'),
     setAnimations: $('#setAnimations'),
+    setPlayerEnabled: $('#setPlayerEnabled'),
+    setPlayerVisuals: $('#setPlayerVisuals'),
+    setWebDock: $('#setWebDock'),
+    setWebDockAutoHide: $('#setWebDockAutoHide'),
+    setPlayerAutoTempo: $('#setPlayerAutoTempo'),
+    clockGlass: $('#clockGlass'),
+    setClockStyle: $('#setClockStyle'),
+    setClockVertical: $('#setClockVertical'),
+    setClockMaterial: $('#setClockMaterial'),
+    setClockWeight: $('#setClockWeight'),
+    setClockWeightValue: $('#setClockWeightValue'),
+    setClockTransparency: $('#setClockTransparency'),
+    setClockTransparencyValue: $('#setClockTransparencyValue'),
+    setClockStretch: $('#setClockStretch'),
+    setClockStretchValue: $('#setClockStretchValue'),
+    editorClockStretch: $('#editorClockStretch'),
+    editorClockStretchValue: $('#editorClockStretchValue'),
+    setRecentSongs: $('#setRecentSongs'),
+    setRecentSongsValue: $('#setRecentSongsValue'),
+    clearRecentSongs: $('#clearRecentSongs'),
+    recentSongsInfo: $('#recentSongsInfo'),
+    launchIcon: $('#launchIcon'),
+    launchTitle: $('#launchTitle'),
+    launchHost: $('#launchHost'),
+    webDockBlocked: $('#webDockBlocked'),
     setMagnify: $('#setMagnify'),
     setParallax: $('#setParallax'),
     setDim: $('#setDim'),
@@ -4896,6 +6828,7 @@ function cacheRefs() {
     setGridSize: $('#setGridSize'),
     setGridSizeValue: $('#setGridSizeValue'),
     setGridEnabled: $('#setGridEnabled'),
+    setWidgetGrid: $('#setWidgetGrid'),
     setIconSize: $('#setIconSize'),
     setIconSizeValue: $('#setIconSizeValue'),
     setClockColor: $('#setClockColor'),
@@ -4906,8 +6839,8 @@ function cacheRefs() {
     setDockAutoHide: $('#setDockAutoHide'),
     setDockStyle: $('#setDockStyle'),
     setDockAlign: $('#setDockAlign'),
-    setDockAlpha: $('#setDockAlpha'),
-    setDockAlphaValue: $('#setDockAlphaValue'),
+    setDockTransparency: $('#setDockTransparency'),
+    setDockTransparencyValue: $('#setDockTransparencyValue'),
     setDockBlur: $('#setDockBlur'),
     setDockBlurValue: $('#setDockBlurValue'),
     setDockRadius: $('#setDockRadius'),
@@ -4935,10 +6868,7 @@ function cacheRefs() {
     setSearchShortcut: $('#setSearchShortcut'),
     setSearchShortcutHint: $('#setSearchShortcutHint'),
     launchOverlay: $('#launchOverlay'),
-    launchHShape: $('#launchHShape'),
-    launchHClip: $('#launchHClip'),
-    launchLoader: $('.launch-loader'),
-    launchMorph: $('.launch-overlay__morph')
+    launchCard: $('.launch-overlay__card')
   });
 }
 
@@ -4961,7 +6891,11 @@ function bindEvents() {
   refs.desktopIcons.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
     const node = event.target.closest('.desktop-icon');
-    if (!node) return;
+    if (!node) {
+      startDesktopMarquee(event);
+      return;
+    }
+    if (event.shiftKey || event.ctrlKey || event.metaKey) return;
     const item = lookupItem('desktop', node.dataset.id);
     if (!item) return;
     pendingDrag({ event, sourceEl: node, item: { ...item }, source: 'desktop', mode: 'move' });
@@ -4971,6 +6905,10 @@ function bindEvents() {
     const node = event.target.closest('.desktop-icon');
     if (!node) return;
     event.stopPropagation();
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      toggleDesktopSelection(node.dataset.id);
+      return;
+    }
     selectItem('desktop', node.dataset.id);
     openItem(lookupItem('desktop', node.dataset.id), { hushWindow: event.altKey });
   });
@@ -4981,7 +6919,7 @@ function bindEvents() {
     event.stopPropagation();
     const item = lookupItem('desktop', node.dataset.id);
     if (!item) return;
-    selectItem('desktop', node.dataset.id);
+    if (!desktopSelection.has(node.dataset.id)) selectItem('desktop', node.dataset.id);
     showItemContextMenu(event.clientX, event.clientY, item, 'desktop');
   });
   refs.desktopIcons.addEventListener('keydown', (event) => {
@@ -4997,19 +6935,34 @@ function bindEvents() {
       openRenameDialog(item.id);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      removeFromDesktop(item.id);
+      desktopGroupFor(item.id).forEach((id) => removeFromDesktop(id));
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      setDesktopSelection(state.desktop.map((entry) => entry.id), item.id);
     } else if (event.key.startsWith('Arrow')) {
       event.preventDefault();
       const deltas = {
         ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]
       };
       const [dx, dy] = deltas[event.key] || [0, 0];
-      moveDesktopIconBy(item.id, dx, dy);
+      const group = desktopGroupFor(item.id);
+      if (group.length > 1) {
+        const metrics = gridMetrics();
+        const step = state.settings.gridEnabled ? 1 : 0.25;
+        if (moveDesktopGroup(group, dx * metrics.cellW * step, dy * metrics.cellH * step)) {
+          persist();
+          renderDesktop(false);
+          $$('.desktop-icon', refs.desktopIcons).find((n) => n.dataset.id === item.id)?.focus();
+        }
+      } else {
+        moveDesktopIconBy(item.id, dx, dy);
+      }
     }
   });
 
   refs.desktopSurface.addEventListener('click', (event) => {
     if (event.target.closest('.desktop-icon')) return;
+    if (performance.now() < state.suppressClickUntil) return;
     clearSelection();
   });
   refs.desktopSurface.addEventListener('contextmenu', (event) => {
@@ -5039,9 +6992,10 @@ function bindEvents() {
     const item = lookupDockItem(button);
     if (!item) return;
     if (item.app === 'finder') openExplorer();
-    else if (item.app === 'settings') toggleSettings(!refs.settingsPanel.classList.contains('is-open'));
+    else if (item.app === 'settings') toggleSettings();
     else if (item.app === 'widgets') openWidgetsSettings();
     else if (item.app === 'spaces') openSpacesSettings();
+    else if (item.app === 'player') togglePlayer();
     else openItem(item, { hushWindow: event.altKey });
   });
   refs.dock.addEventListener('contextmenu', (event) => {
@@ -5066,10 +7020,11 @@ function bindEvents() {
   });
   refs.dockWrap.addEventListener('pointermove', (event) => {
     dockPointerX = event.clientX;
+    dockPointerY = event.clientY;
     if (!state.settings.magnify || dockRaf || drag.active) return;
     dockRaf = requestAnimationFrame(() => {
       dockRaf = 0;
-      updateDockMagnification(dockPointerX);
+      updateDockMagnification(dockPointerX, dockPointerY);
     });
   });
   refs.dockWrap.addEventListener('pointerleave', () => {
@@ -5129,13 +7084,19 @@ function bindEvents() {
   });
   refs.setLanguage.addEventListener('change', (event) => updateSettings({ language: event.target.value }));
   refs.setSeconds.addEventListener('change', (event) => updateSettings({ showSeconds: event.target.checked }));
+  bindClockStyleSettings();
   refs.setFont.addEventListener('change', (event) => {
     updateSettings({ font: event.target.value });
     if (event.target.value === 'custom' && !state.settings.customFont) refs.customFontInput.click();
   });
   refs.customFontButton.addEventListener('click', () => refs.customFontInput.click());
   refs.customFontInput.addEventListener('change', (event) => handleCustomFontFile(event.target.files?.[0]));
-  refs.openDisplayEditor.addEventListener('click', openDisplayEditor);
+  refs.openDisplayEditor.addEventListener('click', () => {
+    if (!EMBED_APP) { openDisplayEditor(); return; }
+    // The editor arranges the Hush screen itself: open it in a Hush tab.
+    try { globalThis.chrome?.runtime?.sendMessage({ type: 'hush:open-app', app: 'editor' })?.catch?.(() => {}); } catch {}
+    closeEmbed();
+  });
   refs.closeDisplayEditor.addEventListener('click', closeDisplayEditor);
   refs.resetLayout.addEventListener('click', resetLayout);
   refs.setClockScale.addEventListener('input', (event) => {
@@ -5150,6 +7111,7 @@ function bindEvents() {
     updateSettings({ gridSize: size });
   });
   refs.setGridEnabled.addEventListener('change', (event) => updateSettings({ gridEnabled: event.target.checked }));
+  refs.setWidgetGrid?.addEventListener('change', (event) => updateSettings({ widgetGrid: event.target.checked }));
   refs.setIconSize.addEventListener('input', (event) => {
     const size = Math.round(clamp(Number(event.target.value), ICON_SIZE_MIN, ICON_SIZE_MAX) / 2) * 2;
     refs.setIconSizeValue.textContent = `${size} px`;
@@ -5176,9 +7138,9 @@ function bindEvents() {
   refs.chooseWallpaperPack.addEventListener('click', () => refs.wallpaperPackInput.click());
   refs.clearWallpaperPack.addEventListener('click', () => clearWallpaperPack());
   refs.wallpaperPackInput.addEventListener('change', (event) => handleWallpaperPackFiles(event.target.files));
-  refs.setDockAlpha.addEventListener('input', (event) => {
-    refs.setDockAlphaValue.textContent = `${event.target.value} %`;
-    updateSettings({ dockAlpha: Number(event.target.value) });
+  refs.setDockTransparency.addEventListener('input', (event) => {
+    refs.setDockTransparencyValue.textContent = `${event.target.value} %`;
+    updateSettings({ dockTransparency: Number(event.target.value) });
   });
   refs.setDockBlur.addEventListener('input', (event) => {
     refs.setDockBlurValue.textContent = `${event.target.value} px`;
@@ -5267,7 +7229,7 @@ function bindEvents() {
       if (state.rename.open) closeRenameDialog();
       else if (state.displayEditor.open) closeDisplayEditor();
       else if (state.spotlight.open) closeSpotlight();
-      else if (refs.settingsWindow?.classList.contains('is-open')) toggleSettings(false);
+      else if (settingsWindowVisible()) toggleSettings(false);
       else if (refs.contextMenu.classList.contains('is-open')) hideContextMenu();
       else if (state.selected) clearSelection();
     }
@@ -5283,10 +7245,10 @@ function bindEvents() {
   }, 160));
   window.addEventListener('focus', scheduleRefresh);
   window.addEventListener('mousemove', onDockEdgeMove, { passive: true });
-  window.addEventListener('blur', () => { if (state.settings.dockAutoHide) document.body.classList.remove('dock-visible'); });
-  document.addEventListener('mouseleave', () => { if (state.settings.dockAutoHide) document.body.classList.remove('dock-visible'); });
-  refs.dockWrap.addEventListener('focusin', () => document.body.classList.add('dock-visible'));
-  refs.dockWrap.addEventListener('focusout', () => { if (state.settings.dockAutoHide) document.body.classList.remove('dock-visible'); });
+  window.addEventListener('blur', () => { if (state.settings.dockAutoHide) hideDock(true); });
+  document.addEventListener('mouseleave', () => { if (state.settings.dockAutoHide) hideDock(); });
+  refs.dockWrap.addEventListener('focusin', () => showDock());
+  refs.dockWrap.addEventListener('focusout', () => { if (state.settings.dockAutoHide) hideDock(); });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) persistNow();
     else scheduleRefresh();
@@ -5308,7 +7270,102 @@ function bindEvents() {
   });
 }
 
+const BOOT_MAX_WAIT_MS = 1600;
+const BOOT_FADE_MS = 700;
+let bootVeilLifted = false;
+
+function waitFor(promise, ms) {
+  return Promise.race([
+    Promise.resolve(promise).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, ms))
+  ]);
+}
+
+function preloadImage(src) {
+  if (!src) return Promise.resolve();
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.decoding = 'async';
+    const done = () => resolve();
+    image.onload = () => {
+      if (typeof image.decode === 'function') image.decode().then(done, done);
+      else done();
+    };
+    image.onerror = done;
+    image.src = src;
+  });
+}
+
+function waitForVideoFrame() {
+  const video = refs.wallpaperVideo;
+  if (!video || !state.settings.wallpaperVideoSource) return Promise.resolve();
+  if (video.readyState >= 2) return Promise.resolve();
+  return new Promise((resolve) => {
+    video.addEventListener('loadeddata', resolve, { once: true });
+    video.addEventListener('error', resolve, { once: true });
+  });
+}
+
+function liftBootVeil() {
+  if (bootVeilLifted) return;
+  bootVeilLifted = true;
+  const veil = document.getElementById('bootVeil');
+  document.documentElement.classList.remove('hush-booting');
+  if (!veil) return;
+  requestAnimationFrame(() => {
+    veil.classList.add('is-lifting');
+    setTimeout(() => veil.remove(), BOOT_FADE_MS + 120);
+  });
+}
+
+setTimeout(liftBootVeil, BOOT_MAX_WAIT_MS + 1400);
+
+function embedVisible() {
+  const explorer = state.explorer.open && !state.explorer.minimized;
+  const settings = !!refs.settingsWindow && settingsWindowVisible() && !refs.settingsWindow.classList.contains('is-minimized');
+  const apps = $$('.window.hush-app-window', refs.windowsLayer).some((win) => !win.classList.contains('is-minimized') && !win.classList.contains('is-closing'));
+  return explorer || settings || apps;
+}
+
+let embedClosed = false;
+function closeEmbed() {
+  if (!EMBED_APP || embedClosed) return;
+  embedClosed = true;
+  try { window.parent.postMessage({ type: 'hush-embed:close' }, '*'); } catch {}
+}
+
+function openEmbeddedApp() {
+  const params = new URLSearchParams(location.search);
+  const folder = params.get('folder');
+  if (EMBED_APP === 'finder') openExplorer(folder ? { type: 'folder', id: folder } : null);
+  else if (EMBED_APP === 'widgets') openWidgetsSettings();
+  else if (EMBED_APP === 'spaces') openSpacesSettings();
+  else toggleSettings(true);
+  // Minimising has nowhere to go on a website: it closes, like the X.
+  const watch = setInterval(() => {
+    if (embedVisible()) return;
+    clearInterval(watch);
+    setTimeout(closeEmbed, 260); // let the closing animation finish
+  }, 200);
+  // A click next to the window closes it.
+  document.addEventListener('pointerdown', (event) => {
+    if (event.target.closest?.('.window, .settings-window, .context-menu, .spotlight-overlay, .rename-dialog, .hush-player, .display-editor')) return;
+    closeExplorer();
+    toggleSettings(false);
+    setTimeout(closeEmbed, 260);
+  }, true);
+  requestAnimationFrame(() => {
+    try { window.parent.postMessage({ type: 'hush-embed:ready' }, '*'); } catch {}
+  });
+}
+
 async function init() {
+  if (EMBED_APP) {
+    document.documentElement.classList.add('hush-embed');
+    document.documentElement.dataset.embed = EMBED_APP;
+    document.getElementById('musicCanvas')?.remove();
+    document.getElementById('bootVeil')?.remove();
+  }
   cacheRefs();
   if (refs.displayEditorStage && refs.displayEditorStage.parentElement !== document.body) {
     document.body.append(refs.displayEditorStage);
@@ -5325,21 +7382,40 @@ async function init() {
   applyLayout();
   applyFont();
   const stopClock = initClock(() => state.settings);
-  ambient = initAmbient(state.settings);
+  if (!EMBED_APP) {
+    initGlassClock();
+    ambient = initAmbient(state.settings);
+  }
   syncSettingsUI();
-  applyWallpaperVideo();
-  applyWallpaperPack({ animate: true, advanceOnReload: true });
+  // A window on a website never changes the wallpaper (no "next picture on
+  // reload") and doesn't load it at all.
+  const videoReady = EMBED_APP ? Promise.resolve() : applyWallpaperVideo().then(waitForVideoFrame);
+  const wallpaperReady = EMBED_APP ? Promise.resolve() : applyWallpaperPack({ animate: false, advanceOnReload: true })
+    .then(() => preloadImage(currentWallpaperSrc));
+  const bootDeadline = performance.now() + BOOT_MAX_WAIT_MS;
 
+  setupPlayer();
   await refreshData();
   renderDesktop(true);
   bindEvents();
+  bindPlayerSettings();
+  bindLaunchOverlay();
+  if (!EMBED_APP) bindPinRequests();
   renderWidgets();
+  if (EMBED_APP) openEmbeddedApp();
+  else {
+    openAppFromHash();
+    window.addEventListener('hashchange', openAppFromHash);
+  }
+  await waitFor(Promise.all([wallpaperReady, videoReady]), Math.max(0, bootDeadline - performance.now()));
+  liftBootVeil();
 
   window.addEventListener('pagehide', () => {
     persistNow();
     stopI18n?.();
     stopClock?.();
     ambient.destroy?.();
+    player.visuals?.destroy();
     cleanupDrag();
     clearTimeout(wallpaperPackTimerId);
     clearTimeout(wallpaperPackFadeTimer);
@@ -5352,4 +7428,5 @@ async function init() {
 
 init().catch((error) => {
   console.error('Hush konnte nicht starten:', error);
+  liftBootVeil();
 });
