@@ -13,7 +13,7 @@
 // Colours come from the cover (see palette.js) and blend over when the song
 // changes.
 
-export const VISUAL_MODES = Object.freeze(['horizon', 'strings', 'spectrum', 'ring', 'edge', 'off']);
+export const VISUAL_MODES = Object.freeze(['horizon', 'strings', 'spectrum', 'ring', 'edge', 'pulsar', 'tunnel', 'off']);
 
 const TAU = Math.PI * 2;
 const SPEC_BINS = 32;
@@ -137,6 +137,11 @@ export function createMusicVisuals(options) {
   let plucks = [];
   let echoes = [];
   let peaks = new Array(SPEC_BINS).fill(0);
+  // Pulsar: spectrum snapshots, newest first. A new row is only taken when
+  // the music has moved on (sig.motion), so the ridges travel with the sound.
+  let ridges = [];
+  let ridgeMotion = 0;
+  let waves = [];
 
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -423,6 +428,156 @@ export function createMusicVisuals(options) {
     ctx.restore();
   }
 
+  // Pulsar: the spectrum as stacked ridgelines, like a pulsar plot. The front
+  // row is the sound right now; older rows move back and up as the music
+  // goes on. Nearer ridges hide the ones behind them.
+  const RIDGE_ROWS = 26;
+  const RIDGE_POINTS = 72;
+  function drawPulsar() {
+    if (!ridges.length || sig.motion - ridgeMotion > 0.05) {
+      ridgeMotion = sig.motion;
+      const row = new Float32Array(RIDGE_POINTS + 1);
+      for (let i = 0; i <= RIDGE_POINTS; i += 1) {
+        const u = i / RIDGE_POINTS * 2 - 1;               // -1 … 1
+        const a = Math.abs(u);
+        // Bass in the middle, treble outside – fine detail from the
+        // neighbouring bins so the ridge has the jagged pulsar look.
+        const v = specAt(a * 0.9) * 0.7 + specAt(Math.min(1, a * 0.9 + 0.08)) * 0.3 + sig.kick * 0.25 * Math.exp(-a * a * 30);
+        row[i] = v;
+      }
+      ridges.unshift(row);
+      if (ridges.length > RIDGE_ROWS) ridges.length = RIDGE_ROWS;
+    }
+    const cx = width / 2;
+    const span = Math.min(width * 0.62, 820);
+    const baseY = horizonBase() + 24;
+    const gap = Math.min(17, height * 0.024);
+    const live = clamp(sig.level * 1.1 + sig.kick * 0.4, 0, 1);
+    if (live < 0.004) return;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (let r = ridges.length - 1; r >= 0; r -= 1) {
+      const row = ridges[r];
+      const depth = r / RIDGE_ROWS;                        // 0 front … 1 back
+      const w = span * (1 - depth * 0.38);
+      const y0 = baseY - r * gap * (1 - depth * 0.3);
+      const amp = (92 + (r === 0 ? sig.kick * 30 : 0)) * (1 - depth * 0.45);
+      const points = [];
+      for (let i = 0; i <= RIDGE_POINTS; i += 1) {
+        const u = i / RIDGE_POINTS * 2 - 1;
+        const env = Math.exp(-(u * u) / 0.26);              // tall in the middle, flat at the ends
+        points.push([cx + u * w / 2, y0 - row[i] * amp * env]);
+      }
+      // Hide what lies behind this ridge.
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.moveTo(points[0][0], y0 + gap);
+      points.forEach(([x, y]) => ctx.lineTo(x, y));
+      ctx.lineTo(points[points.length - 1][0], y0 + gap);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(0,0,0,1)';
+      ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      const alpha = live * Math.pow(1 - depth, 1.35) * (r === 0 ? 1 : 0.78);
+      ctx.beginPath();
+      points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      [[alpha * 0.14, 6], [alpha * 0.32, 2.6], [Math.min(1, alpha), r === 0 ? 1.5 + sig.kick : 1.1]].forEach(([a, lw]) => {
+        const g = ctx.createLinearGradient(cx - w / 2, 0, cx + w / 2, 0);
+        g.addColorStop(0, color(r, 0));
+        g.addColorStop(0.2, color(r, a * 0.7));
+        g.addColorStop(0.5, color(r + 1, a, 0.08));
+        g.addColorStop(0.8, color(r + 2, a * 0.7));
+        g.addColorStop(1, color(r + 2, 0));
+        ctx.strokeStyle = g;
+        ctx.lineWidth = lw;
+        ctx.stroke();
+      });
+    }
+    ctx.restore();
+  }
+
+  // Tunnel: frames shaped like the screen, nested towards the middle. Each
+  // frame is one frequency band (bass outside, treble inside) and glows as
+  // loud as that band; the outer frame bends with the spectrum. Kicks send
+  // a frame flying inwards.
+  function framePath(scale, bend = null) {
+    const cx = width / 2;
+    const cy = height / 2;
+    const w = width * scale;
+    const h = height * scale;
+    const r = Math.min(w, h) * 0.08;
+    if (!bend) {
+      roundRect(cx - w / 2, cy - h / 2, w, h, r);
+      return;
+    }
+    // Walk round the frame; push each point outwards by the spectrum
+    // (mirrored left/right, bass at the bottom, treble at the top).
+    const steps = 160;
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const th = t * TAU;
+      const c = Math.cos(th);
+      const sn = Math.sin(th);
+      // Superellipse: a rounded rectangle that can be bent smoothly.
+      const ex = Math.sign(c) * Math.pow(Math.abs(c), 0.18);
+      const ey = Math.sign(sn) * Math.pow(Math.abs(sn), 0.18);
+      const u = 1 - (Math.asin(clamp(sn, -1, 1)) / Math.PI + 0.5); // 0 bottom … 1 top
+      const push = 1 + bend * specAt(1 - u) * 0.07;
+      const x = cx + ex * (w / 2) * push;
+      const y = cy + ey * (h / 2) * push;
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.closePath();
+  }
+  function strokeFrame(colorIndex, alpha, lineWidth) {
+    if (alpha < 0.004) return;
+    [[alpha * 0.12, lineWidth * 7], [alpha * 0.3, lineWidth * 2.6], [Math.min(1, alpha), lineWidth]].forEach(([a, w]) => {
+      ctx.strokeStyle = color(colorIndex, a, 0.05);
+      ctx.lineWidth = w;
+      ctx.stroke();
+    });
+  }
+  function drawTunnel(now) {
+    if (sig.kick > 0.3 && now - lastKick > 150) {
+      lastKick = now;
+      waves.push({ born: now, strength: sig.kick });
+      if (waves.length > 7) waves.shift();
+    }
+    waves = waves.filter((wave) => now - wave.born < 1100);
+    const depthScale = (z) => 0.94 / (1 + z * 2.6);      // z 0 = edge, 1 = far inside
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineJoin = 'round';
+    for (let b = 0; b < 7; b += 1) {
+      const z = (b + 0.4) / 7;
+      const energy = sig.bands[b];
+      framePath(depthScale(z) * (1 + energy * 0.012));
+      strokeFrame(b, energy * 0.55 * (1 - z * 0.35) + sig.snare * 0.12, 1 + energy * 1.2);
+    }
+    framePath(depthScale(0.02) * (1 + sig.kick * 0.01), 1 + sig.kick * 0.6);
+    strokeFrame(0, sig.level * 0.7 + sig.kick * 0.3, 1.3 + sig.kick * 1.6);
+    for (const wave of waves) {
+      const p = (now - wave.born) / 1100;
+      const z = Math.pow(p, 0.7);
+      framePath(depthScale(z));
+      strokeFrame(1, wave.strength * Math.pow(1 - p, 1.6) * 0.75, 1 + (1 - p) * 2.2);
+    }
+    // A soft glow in the vanishing point, as bright as the bass.
+    const bass = Math.max(sig.bands[0], sig.bands[1]);
+    const glowA = bass * 0.1 + sig.kick * 0.1;
+    if (glowA > 0.003) {
+      const rad = Math.min(width, height) * 0.22;
+      const g = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, rad);
+      g.addColorStop(0, color(2, glowA, 0.1));
+      g.addColorStop(1, color(2, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(width / 2 - rad, height / 2 - rad, rad * 2, rad * 2);
+    }
+    ctx.restore();
+  }
+
   // --- loop ----------------------------------------------------------------
 
   function frame(now) {
@@ -448,8 +603,10 @@ export function createMusicVisuals(options) {
     else if (mode === 'spectrum') drawSpectrum(dt);
     else if (mode === 'ring') drawRing(now);
     else if (mode === 'edge') drawEdge();
+    else if (mode === 'pulsar') drawPulsar();
+    else if (mode === 'tunnel') drawTunnel(now);
 
-    if (mode === 'off' || document.hidden || (!data && !listener.active() && !ripples.length && !plucks.length && !echoes.length)) {
+    if (mode === 'off' || document.hidden || (!data && !listener.active() && !ripples.length && !plucks.length && !echoes.length && !waves.length)) {
       stop();
       return;
     }
@@ -473,6 +630,8 @@ export function createMusicVisuals(options) {
     ripples = [];
     plucks = [];
     echoes = [];
+    waves = [];
+    ridges = [];
     peaks.fill(0);
   }
 
@@ -495,6 +654,8 @@ export function createMusicVisuals(options) {
       ripples = [];
       plucks = [];
       echoes = [];
+      waves = [];
+      ridges = [];
       if (mode === 'off') stop();
       else if (view?.playing && feed.latest()) start();
     },

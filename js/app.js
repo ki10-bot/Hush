@@ -44,6 +44,13 @@ let settingsRevision = 0;
 let windowZCounter = 300;
 let activeWindowId = null;
 
+const CLOCK_STYLES = Object.freeze(['classic', 'iphone', 'vertical']);
+// Vertical clock: hours on the first line, minutes right below.
+// stack = both lines alike, seconds as a third small line;
+// outline = filled hours, outlined minutes, seconds beside the minutes;
+// rail = left-aligned, with a thin bar that fills up with the seconds.
+const CLOCK_VERTICAL_VARIANTS = Object.freeze(['stack', 'outline', 'rail']);
+
 const DEFAULT_SETTINGS = {
   animations: true,
   magnify: false,
@@ -64,12 +71,14 @@ const DEFAULT_SETTINGS = {
   clockY: 0.035,
   clockScale: 1,
   clockStyle: 'classic',
+  clockVertical: 'stack',
   clockWeight: CLOCK_STYLE_DEFAULTS.weight,
   clockMaterial: CLOCK_STYLE_DEFAULTS.material,
   clockTransparency: 15,
   clockStretch: CLOCK_STYLE_DEFAULTS.stretch,
   gridSize: GRID_SIZE_DEFAULT,
   gridEnabled: true,
+  widgetGrid: false,
   iconSize: ICON_SIZE_DEFAULT,
   wallpaperVideoSource: null,
   wallpaperVideoUrl: null,
@@ -365,7 +374,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.6.5';
+const APP_VERSION = '2.7.0';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -640,8 +649,9 @@ function iconBoxWidth() {
   return Math.round(numberOr(state.settings.iconSize, ICON_SIZE_DEFAULT) + 32);
 }
 
+// Icon plus a two-line name. The grid cell is square and at least this tall.
 function iconBoxHeight() {
-  return Math.round(numberOr(state.settings.iconSize, ICON_SIZE_DEFAULT) + 120);
+  return Math.round(numberOr(state.settings.iconSize, ICON_SIZE_DEFAULT) + 44);
 }
 
 function videoStatusText() {
@@ -1167,13 +1177,15 @@ function sanitizeSettings(raw = {}) {
     clockX: clamp(numberOr(raw.clockX, 0.5), 0.03, 0.97),
     clockY: clamp(numberOr(raw.clockY, 0.035), 0.02, 0.9),
     clockScale: clamp(numberOr(raw.clockScale, 1), CLOCK_SCALE_MIN, CLOCK_SCALE_MAX),
-    clockStyle: raw.clockStyle === 'iphone' ? 'iphone' : 'classic',
+    clockStyle: CLOCK_STYLES.includes(raw.clockStyle) ? raw.clockStyle : 'classic',
+    clockVertical: CLOCK_VERTICAL_VARIANTS.includes(raw.clockVertical) ? raw.clockVertical : 'stack',
     clockWeight: glassStyle.weight,
     clockMaterial: glassStyle.material,
     clockTransparency: Math.round(clamp(numberOr(raw.clockTransparency, 15), 0, 85)),
     clockStretch: glassStyle.stretch,
     gridSize,
     gridEnabled: raw.gridEnabled !== false,
+    widgetGrid: raw.widgetGrid === true,
     iconSize,
     wallpaperVideoSource,
     wallpaperVideoUrl,
@@ -1340,6 +1352,7 @@ function syncSettingsUI() {
   refs.setGridSize.value = String(state.settings.gridSize);
   refs.setGridSizeValue.textContent = `${state.settings.gridSize} px`;
   refs.setGridEnabled.checked = state.settings.gridEnabled;
+  if (refs.setWidgetGrid) refs.setWidgetGrid.checked = state.settings.widgetGrid;
   refs.setIconSize.value = String(state.settings.iconSize);
   refs.setIconSizeValue.textContent = `${state.settings.iconSize} px`;
   refs.setWallpaperVideoUrl.value = state.settings.wallpaperVideoSource === 'url'
@@ -1469,6 +1482,7 @@ function updateSettings(patch) {
     applyWallpaperPack({ animate: 'theme' in patch || 'wallpaper' in patch || 'wallpaperPackActive' in patch });
   }
   if ('widgetsEnabled' in patch) renderWidgets();
+  else if ('widgetGrid' in patch || (state.settings.widgetGrid && ['gridSize', 'iconSize', 'dockSide'].some((key) => key in patch))) glideWidgetsToGrid();
   if ('playerEnabled' in patch) onPlayerEnabledChange();
   if ('playerVisuals' in patch || 'animations' in patch) syncMusicVisuals();
   scheduleWebDockPublish();
@@ -1674,8 +1688,10 @@ function gridInsets() {
 function gridMetrics() {
   const rect = refs.desktopSurface.getBoundingClientRect();
   const requested = clamp(numberOr(state.settings.gridSize, GRID_SIZE_DEFAULT), GRID_SIZE_MIN, GRID_SIZE_MAX);
-  const cellW = Math.max(requested, iconBoxWidth() + 8);
-  const cellH = Math.max(Math.round(cellW * 1.02), iconBoxHeight() + 8);
+  // Square cells: the same distance across and down ("Rastergröße").
+  const cell = Math.round(Math.max(requested, iconBoxWidth() + 8, iconBoxHeight()));
+  const cellW = cell;
+  const cellH = cell;
   const inset = gridInsets();
   const cols = Math.max(1, Math.floor((rect.width - inset.left - inset.right) / cellW));
   const rows = Math.max(1, Math.floor((rect.height - inset.top - inset.bottom) / cellH));
@@ -1823,10 +1839,44 @@ function makeShortcut(item, scope, slot = null, position = null) {
   return shortcut;
 }
 
+function motionAllowed() {
+  return state.settings.animations !== false && !prefersReducedMotion();
+}
+
+// Where every icon is on screen right now (also mid-drag or mid-glide).
+function desktopIconRects() {
+  const rects = new Map();
+  $$('.desktop-icon', refs.desktopIcons).forEach((node) => {
+    const rect = node.getBoundingClientRect();
+    if (rect.width || rect.height) rects.set(node.dataset.id, { left: rect.left, top: rect.top });
+  });
+  return rects;
+}
+
+// Icons whose place changed glide there instead of jumping (FLIP). Uses the
+// separate `translate` property, which the icon styles leave alone.
+function glideDesktopIcons(before) {
+  if (!before?.size || !motionAllowed()) return;
+  $$('.desktop-icon', refs.desktopIcons).forEach((node) => {
+    const from = before.get(node.dataset.id);
+    if (!from || typeof node.animate !== 'function') return;
+    const rect = node.getBoundingClientRect();
+    const dx = from.left - rect.left;
+    const dy = from.top - rect.top;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 1) return;
+    node.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], {
+      duration: Math.round(clamp(300 + distance * 0.35, 320, 620)),
+      easing: 'cubic-bezier(.22, 1, .36, 1)'
+    });
+  });
+}
+
 function renderDesktop(animate = true) {
   if (!refs.desktopIcons) return;
   clampDesktopSlots();
   const metrics = gridMetrics();
+  const before = animate ? null : desktopIconRects();
   refs.desktopIcons.innerHTML = '';
 
   state.desktop.forEach((item, index) => {
@@ -1850,6 +1900,7 @@ function renderDesktop(animate = true) {
     node.append(el('div', 'desktop-icon__label', item.title));
     refs.desktopIcons.append(node);
   });
+  glideDesktopIcons(before);
 }
 
 function addToDesktop(item, options = {}) {
@@ -2150,6 +2201,8 @@ const PLAYER_EFFECTS = Object.freeze([
   { id: 'spectrum', label: 'Spektrum' },
   { id: 'ring', label: 'Ring' },
   { id: 'edge', label: 'Lichtkante' },
+  { id: 'pulsar', label: 'Pulsar' },
+  { id: 'tunnel', label: 'Tunnel' },
   { id: 'off', label: 'Aus' }
 ]);
 
@@ -4375,6 +4428,13 @@ function syncClockStyleUI() {
   if (!refs.setClockStyle) return;
   const active = document.activeElement;
   refs.setClockStyle.value = s.clockStyle;
+  if (refs.setClockVertical) refs.setClockVertical.value = s.clockVertical;
+  $$('[data-clock-vertical]').forEach((button) => {
+    const on = button.dataset.clockVertical === s.clockVertical;
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-checked', on ? 'true' : 'false');
+    button.setAttribute('role', 'radio');
+  });
   refs.setClockMaterial.value = s.clockMaterial;
   if (active !== refs.setClockWeight) refs.setClockWeight.value = String(s.clockWeight);
   refs.setClockWeightValue.textContent = clockWeightLabel(Number(refs.setClockWeight.value));
@@ -4395,7 +4455,16 @@ function syncClockStyleUI() {
 
 function bindClockStyleSettings() {
   if (!refs.setClockStyle) return;
-  refs.setClockStyle.addEventListener('change', (event) => updateSettings({ clockStyle: event.target.value }));
+  refs.setClockStyle.addEventListener('change', (event) => {
+    const style = event.target.value;
+    // The vertical clock is made for seconds: switch them on with it.
+    updateSettings(style === 'vertical' && state.settings.clockStyle !== 'vertical' ? { clockStyle: style, showSeconds: true } : { clockStyle: style });
+  });
+  refs.setClockVertical?.addEventListener('change', (event) => updateSettings({ clockVertical: event.target.value }));
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-clock-vertical]');
+    if (button) updateSettings({ clockVertical: button.dataset.clockVertical });
+  });
   refs.setClockMaterial.addEventListener('change', (event) => updateSettings({ clockMaterial: event.target.value }));
   refs.setClockWeight.addEventListener('input', (event) => {
     refs.setClockWeightValue.textContent = clockWeightLabel(Number(event.target.value));
@@ -5126,9 +5195,116 @@ function applyWidgetVisibility() {
   document.body.classList.toggle('widgets-disabled', !state.settings.widgetsEnabled);
 }
 
+// --- Widget grid ------------------------------------------------------------
+// With "Raster für Widgets" on, widgets use the same square cells as the
+// desktop icons: their position starts on a cell and their size spans whole
+// cells (minus a small gap, so neighbours don't touch).
+const WIDGET_GRID_GAP = 12;
+
+function widgetGridOn() {
+  return state.settings.widgetGrid === true;
+}
+
+/** The grid rectangle (px) for a widget at `rect` – nearest cell, whole cells. */
+function snapWidgetRect(widget, rect) {
+  const metrics = gridMetrics();
+  const cell = metrics.cellW;
+  const gap = WIDGET_GRID_GAP;
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const inset = gridInsets();
+  const totalCols = Math.max(1, Math.floor((vw - metrics.left - Math.min(inset.right, 24) + gap) / cell));
+  const totalRows = Math.max(1, Math.floor((vh - metrics.top - inset.bottom + gap) / cell));
+  const span = (size, min, max, total) => {
+    const least = Math.ceil((min + gap) / cell);
+    const most = Math.max(least, Math.min(total, Math.floor((max + gap) / cell)));
+    return clamp(Math.round((size + gap) / cell), least, most);
+  };
+  const cols = span(rect.w, widgetMinW(widget.type, widget.data), WIDGET_MAX_W, totalCols);
+  const rows = span(rect.h, widgetMinH(widget.type, widget.data), WIDGET_MAX_H, totalRows);
+  const col = clamp(Math.round((rect.left - metrics.left - gap / 2) / cell), 0, Math.max(0, totalCols - cols));
+  const row = clamp(Math.round((rect.top - metrics.top - gap / 2) / cell), 0, Math.max(0, totalRows - rows));
+  return {
+    left: metrics.left + col * cell + gap / 2,
+    top: metrics.top + row * cell + gap / 2,
+    w: Math.max(widgetMinW(widget.type, widget.data), cols * cell - gap),
+    h: Math.max(widgetMinH(widget.type, widget.data), rows * cell - gap)
+  };
+}
+
+function widgetPixelRect(widget) {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  return { left: widget.x * vw, top: widget.y * vh, w: widget.w, h: widget.h };
+}
+
+/** Puts a widget on the grid (in its stored values). */
+function snapWidgetToGrid(widget) {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const snap = snapWidgetRect(widget, widgetPixelRect(widget));
+  widget.x = snap.left / vw;
+  widget.y = snap.top / vh;
+  widget.w = Math.round(snap.w);
+  widget.h = Math.round(snap.h);
+}
+
+// Position and size change with a soft glide instead of a jump.
+function glideWidgetNode(node, widget) {
+  if (!node) return;
+  if (motionAllowed()) {
+    clearTimeout(node._glideTimer);
+    node.classList.add('is-gliding');
+    node._glideTimer = setTimeout(() => node.classList.remove('is-gliding'), 560);
+  }
+  positionWidgetNode(node, widget);
+}
+
+/** Grid switched on or its cells changed: every widget glides to its cell. */
+function glideWidgetsToGrid() {
+  if (!refs.widgetLayer) return;
+  $$('.hush-widget', refs.widgetLayer).forEach((node) => {
+    const widget = findWidget(node.dataset.widgetId);
+    if (widget) glideWidgetNode(node, widget);
+  });
+  if (widgetGridOn()) persist();
+}
+
+let widgetSnapGhost = null;
+function showWidgetSnapGhost(widget) {
+  if (!refs.widgetLayer) return;
+  const snap = snapWidgetRect(widget, widgetPixelRect(widget));
+  if (!widgetSnapGhost) {
+    widgetSnapGhost = el('div', 'widget-snap-ghost');
+    widgetSnapGhost.setAttribute('aria-hidden', 'true');
+    widgetSnapGhost.style.left = `${snap.left}px`;
+    widgetSnapGhost.style.top = `${snap.top}px`;
+    widgetSnapGhost.style.width = `${snap.w}px`;
+    widgetSnapGhost.style.height = `${snap.h}px`;
+    refs.widgetLayer.prepend(widgetSnapGhost);
+    requestAnimationFrame(() => widgetSnapGhost?.classList.add('is-visible'));
+    return;
+  }
+  widgetSnapGhost.style.left = `${snap.left}px`;
+  widgetSnapGhost.style.top = `${snap.top}px`;
+  widgetSnapGhost.style.width = `${snap.w}px`;
+  widgetSnapGhost.style.height = `${snap.h}px`;
+}
+
+function hideWidgetSnapGhost() {
+  const ghost = widgetSnapGhost;
+  widgetSnapGhost = null;
+  if (!ghost) return;
+  ghost.classList.remove('is-visible');
+  setTimeout(() => ghost.remove(), 260);
+}
+
 function positionWidgetNode(node, widget) {
   const viewportW = window.innerWidth || 1280;
   const viewportH = window.innerHeight || 720;
+  // While the user drags or resizes it, the widget follows the pointer
+  // freely; it moves onto the grid when let go.
+  if (widgetGridOn() && widgetDrag?.id !== widget.id) snapWidgetToGrid(widget);
   const maxX = Math.max(0, 1 - (widget.w + 16) / viewportW);
   const maxY = Math.max(0, 1 - (widget.h + 16) / viewportH);
   widget.x = clamp(widget.x, 0, maxX);
@@ -6410,12 +6586,17 @@ function onWidgetPointerMove(event) {
     widget.h = Math.round(clamp(widgetDrag.h + event.clientY - widgetDrag.startY, widgetMinH(widget.type, widget.data), Math.min(WIDGET_MAX_H, (window.innerHeight || 720) - 70)));
   }
   positionWidgetNode(widgetDrag.node, widget);
+  if (widgetGridOn()) showWidgetSnapGhost(widget);
 }
 
 function onWidgetPointerUp() {
   if (!widgetDrag) return;
-  widgetDrag.node.classList.remove('is-moving');
+  const { node, id } = widgetDrag;
+  node.classList.remove('is-moving');
   widgetDrag = null;
+  hideWidgetSnapGhost();
+  const widget = findWidget(id);
+  if (widget && widgetGridOn()) glideWidgetNode(node, widget);
   window.removeEventListener('pointermove', onWidgetPointerMove);
   window.removeEventListener('pointerup', onWidgetPointerUp);
   window.removeEventListener('pointercancel', onWidgetPointerUp);
@@ -6560,6 +6741,7 @@ function cacheRefs() {
     setPlayerAutoTempo: $('#setPlayerAutoTempo'),
     clockGlass: $('#clockGlass'),
     setClockStyle: $('#setClockStyle'),
+    setClockVertical: $('#setClockVertical'),
     setClockMaterial: $('#setClockMaterial'),
     setClockWeight: $('#setClockWeight'),
     setClockWeightValue: $('#setClockWeightValue'),
@@ -6601,6 +6783,7 @@ function cacheRefs() {
     setGridSize: $('#setGridSize'),
     setGridSizeValue: $('#setGridSizeValue'),
     setGridEnabled: $('#setGridEnabled'),
+    setWidgetGrid: $('#setWidgetGrid'),
     setIconSize: $('#setIconSize'),
     setIconSizeValue: $('#setIconSizeValue'),
     setClockColor: $('#setClockColor'),
@@ -6878,6 +7061,7 @@ function bindEvents() {
     updateSettings({ gridSize: size });
   });
   refs.setGridEnabled.addEventListener('change', (event) => updateSettings({ gridEnabled: event.target.checked }));
+  refs.setWidgetGrid?.addEventListener('change', (event) => updateSettings({ widgetGrid: event.target.checked }));
   refs.setIconSize.addEventListener('input', (event) => {
     const size = Math.round(clamp(Number(event.target.value), ICON_SIZE_MIN, ICON_SIZE_MAX) / 2) * 2;
     refs.setIconSizeValue.textContent = `${size} px`;

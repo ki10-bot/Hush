@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.6.5
+# Browser acceptance · Hush 2.7.0
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -23,6 +23,10 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Edge and corner snapping show a neutral monochrome preview and settle smoothly.
 
 ## Dock and Icons
+
+- [ ] **Square grid (2.7.0):** desktop icons are as far apart down as across (Rastergröße sets both); names with two lines never touch the icon below.
+- [ ] **Icons glide (2.7.0):** turning the grid on, changing Rastergröße/Symbolgröße, dropping an icon or moving the Dock makes the icons slide softly to their new place instead of jumping. With "Animationen" off or reduced motion they move instantly.
+- [ ] **Grid for widgets (2.7.0):** Settings → Layout → Raster für Widgets: every widget glides onto the grid and its size grows or shrinks softly to whole cells. While dragging or resizing, a dashed outline shows the cell it will land on; on release it glides there. Changing Rastergröße moves the widgets with it. Switched off, widgets move freely again.
 
 - [ ] With Dock auto-hide on, the Dock appears when the pointer is within about 64 px of its edge.
 - [ ] The Dock stays visible while the pointer is on or just around it and hides after a short delay.
@@ -53,6 +57,14 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] No Battery, Quick links or Counter widget remains in the UI, search, commands, backup or CSS.
 - [ ] Widgets start empty, can be dragged and resized, and persist after reload.
 - [ ] JSON backup export and restore keep settings, shortcuts, Dock pins, widgets and Spaces.
+
+## Vertical clock (2.7.0)
+
+- [ ] Settings → Uhr-Stil → Vertikal: hours on the first line, minutes directly below; choosing it switches "Sekunden anzeigen" on (it can still be switched off).
+- [ ] Variante Gestapelt: both lines the same size, seconds as a small third line between two hairlines.
+- [ ] Variante Kontur: filled hours, outlined minutes, seconds small at the right of the minutes; no dark smear inside the outline.
+- [ ] Variante Leiste: left-aligned digits with a thin bar beside them that fills up smoothly with the seconds and starts empty at each new minute (no sweep back down).
+- [ ] Every clock font (Orbitron, Apple, Bebas, Playfair, own font file …), the clock colour, size and position in the Display Editor apply to all three variants; the Editor offers the three variants as buttons.
 
 ## iPhone clock
 
@@ -109,7 +121,9 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] **Autostart on Windows (2.6.5):** in Chrome and Helium on Windows (autoplay allowed for the site in the browser settings), pasting a link or clicking a song under "Zuletzt gespielt" starts the music with sound, just like on macOS. A slow start (first load, ad) is waited out for up to ~16 s; if the embed only starts muted, Hush turns the sound on by itself. Only if the browser really refuses does the panel say "Der Browser hat den Start blockiert" – then the next click anywhere on the Hush screen (or Play) starts it. Music never plays silently.
 - [ ] Reduced motion (system or "Animationen" off) scales every movement down to about 40 %.
 - [ ] `newtab.html#app=player` opens the player.
-- [ ] Effects: Horizon (default), Strings, Spectrum, Ring, Edge glow, Off. Aurora, Pulse and Fireflies are gone; old settings switch to Horizon.
+- [ ] Effects: Horizon (default), Strings, Spectrum, Ring, Edge glow, Pulsar, Tunnel, Off. Aurora, Pulse and Fireflies are gone; old settings switch to Horizon.
+- [ ] **Pulsar (2.7.0):** the spectrum as stacked ridgelines above the Dock; the front line is the sound right now and older lines move back only while the music plays; nearer ridges hide the ones behind. Silent = nothing.
+- [ ] **Tunnel (2.7.0):** screen-shaped frames nested towards the middle, each glowing as loud as its band (bass outside, treble inside); the outer frame bends with the spectrum, kicks send a frame flying inwards. Both new effects also work over websites.
 - [ ] **Effects follow only the real sound** (YouTube, SoundCloud, direct audio): loud passages give big movement, quiet passages small movement, a very quiet song (player volume ~5 %) almost none, silence and pause none at all. Slow songs give slow, sparse hits; nothing moves by itself and there is no idle animation.
 - [ ] Kick drums send waves (Horizon) / rings (Ring), snares and hi-hats pluck the upper strings (Strings), Spectrum bars match the frequencies heard.
 - [ ] The small equaliser bars on the dock icon and on the cover follow the music and lie flat when it is quiet; in the dock on websites they stay flat (no data there).

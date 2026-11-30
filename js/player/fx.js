@@ -5,7 +5,7 @@
 // the local preview falls back to localStorage.
 
 export const FX_KEY = 'hush-music:fx';
-export const FX_MODES = Object.freeze(['horizon', 'strings', 'spectrum', 'ring', 'edge', 'off']);
+export const FX_MODES = Object.freeze(['horizon', 'strings', 'spectrum', 'ring', 'edge', 'pulsar', 'tunnel', 'off']);
 export const FX_DEFAULTS = Object.freeze({
   sensitivity: 1,      // 0.25 … 2.5 – multiplies the measured sound
   overlay: false,      // show the effect on other websites too

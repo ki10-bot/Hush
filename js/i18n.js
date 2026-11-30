@@ -12,6 +12,17 @@ const TRANSLATED_ATTRS = ['title', 'placeholder', 'aria-label', 'alt', 'data-too
 
 
 const M = {
+  'Pulsar': { en: 'Pulsar', ru: 'Пульсар' },
+  'Tunnel': { en: 'Tunnel', ru: 'Туннель' },
+  'Vertikal': { en: 'Vertical', ru: 'Вертикальные' },
+  'Variante': { en: 'Variant', ru: 'Вариант' },
+  'Stunden oben, Minuten darunter – mit Sekunden und deiner Schrift': { en: 'Hours on top, minutes below – with seconds and your font', ru: 'Часы сверху, минуты снизу – с секундами и вашим шрифтом' },
+  'Gestapelt': { en: 'Stacked', ru: 'Стопкой' },
+  'Kontur': { en: 'Outline', ru: 'Контур' },
+  'Leiste': { en: 'Rail', ru: 'Шкала' },
+  'Klassisch oder vertikal mit eigener Schrift, oder wie auf dem iPhone-Sperrbildschirm': { en: 'Classic or vertical with your own font, or like the iPhone lock screen', ru: 'Классические или вертикальные со своим шрифтом, или как на экране блокировки iPhone' },
+  'Raster für Widgets': { en: 'Grid for widgets', ru: 'Сетка для виджетов' },
+  'Position und Größe der Widgets am selben Raster ausrichten': { en: 'Snap widget position and size to the same grid', ru: 'Выравнивать положение и размер виджетов по той же сетке' },
   'Ablage': { en: 'Files', ru: 'Файлы' },
   'Darstellung': { en: 'Appearance', ru: 'Оформление' },
   'Ablage · Lesezeichen': { en: 'Files · Bookmarks', ru: 'Файлы · Закладки' },

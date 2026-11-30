@@ -2280,7 +2280,7 @@ body.reduced-motion .wallpaper-video { animation: none !important; transform: no
 .desktop-icon {
   width: calc(var(--desktop-icon-size) + 32px) !important;
   height: auto !important;
-  min-height: calc(var(--desktop-icon-size) + 120px) !important;
+  min-height: calc(var(--desktop-icon-size) + 40px) !important;
   padding: 5px 4px 8px !important;
   overflow: visible !important;
 }
@@ -3969,3 +3969,113 @@ body.theme-light .hws-cal .hw-cal-day.is-today { color: #fff; }
 .hws-zone select option { color: #16161c; }
 /* iPhone clock in the editor: the thin, light frame of the lock-screen editor. */
 :root[data-clock-style="iphone"] .editor-handle--clock { border: 2px solid rgba(255, 255, 255, .62); border-radius: 26px; background: transparent; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), inset 0 0 22px rgba(255, 255, 255, .06); }
+
+/* Widget grid (2.7.0): widgets glide onto their cell and grow or shrink to it;
+   while dragging, a soft outline shows the cell they will land on. */
+.hush-widget.is-gliding {
+  transition: left .48s cubic-bezier(.22, 1, .36, 1), top .48s cubic-bezier(.22, 1, .36, 1),
+    width .48s cubic-bezier(.22, 1, .36, 1), height .48s cubic-bezier(.22, 1, .36, 1),
+    box-shadow .2s var(--ease), border-color .2s var(--ease), opacity .2s var(--ease) !important;
+}
+.widget-snap-ghost {
+  position: absolute;
+  border-radius: 20px;
+  border: 1.5px dashed rgba(255, 255, 255, .34);
+  background: rgba(255, 255, 255, .06);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(.98);
+  transition: left .18s cubic-bezier(.22, 1, .36, 1), top .18s cubic-bezier(.22, 1, .36, 1),
+    width .18s cubic-bezier(.22, 1, .36, 1), height .18s cubic-bezier(.22, 1, .36, 1), opacity .2s, transform .2s;
+}
+.widget-snap-ghost.is-visible { opacity: 1; transform: none; }
+body.theme-light .widget-snap-ghost { border-color: rgba(0, 0, 0, .28); background: rgba(0, 0, 0, .05); }
+body.reduced-motion .hush-widget.is-gliding, body.reduced-motion .widget-snap-ghost { transition-duration: .01s !important; }
+
+/* ------------------------------------------------------------------------
+   Vertical clock (2.7.0): hours on the first line, minutes right below,
+   in the chosen clock font. Three variants.
+   ------------------------------------------------------------------------ */
+:root:not([data-clock-style="vertical"]) .clock-vertical-only { display: none !important; }
+.clock.clock--vertical { gap: 10px; }
+.clock--vertical .clock__time.clock-v {
+  --v-track: calc(var(--font-tracking, .16em) * .3);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: clamp(54px, 6.6vw, 96px);
+  line-height: .9;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.clock-v__digits { display: flex; flex-direction: column; align-items: center; gap: .02em; }
+.clock-v__h, .clock-v__m {
+  display: block;
+  letter-spacing: var(--v-track);
+  /* Tracking adds space after the last digit; balance it on the left. */
+  padding-left: var(--v-track);
+  color: var(--clock-color, #f4f4f7);
+}
+.clock-v__side { display: flex; align-items: center; color: var(--clock-color, #f4f4f7); }
+.clock-v__side[hidden] { display: none !important; }
+.clock-v__s { font-size: .22em; font-weight: 500; letter-spacing: .32em; padding-left: .32em; opacity: .62; line-height: 1; }
+.clock-v__rail { display: none; }
+
+/* 1 · Gestapelt: both lines alike, seconds as a quiet third line between
+   two hairlines. */
+.clock--vertical[data-variant="stack"] .clock-v__side { gap: .1em; margin-top: .14em; }
+.clock--vertical[data-variant="stack"] .clock-v__side::before,
+.clock--vertical[data-variant="stack"] .clock-v__side::after {
+  content: '';
+  width: .5em;
+  height: max(1px, .012em);
+  background: currentColor;
+  opacity: .38;
+}
+
+/* 2 · Kontur: filled hours, outlined minutes; the seconds sit small at the
+   right of the minutes. */
+.clock--vertical[data-variant="outline"] .clock-v__m {
+  color: transparent;
+  -webkit-text-stroke: max(1.4px, .022em) var(--clock-color, #f4f4f7);
+  text-shadow: none;
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, .55));
+}
+.clock--vertical[data-variant="outline"] .clock-v__side {
+  position: absolute;
+  left: 100%;
+  bottom: .14em;
+  margin-left: .06em;
+}
+.clock--vertical[data-variant="outline"] .clock-v__s { font-size: .26em; opacity: .78; letter-spacing: .08em; padding-left: 0; }
+
+/* 3 · Leiste: left-aligned digits with a thin bar beside them that fills
+   up with the seconds of the minute. */
+.clock--vertical[data-variant="rail"] .clock__time.clock-v { flex-direction: row; align-items: stretch; gap: .16em; }
+.clock--vertical[data-variant="rail"] .clock-v__digits { align-items: flex-start; }
+.clock--vertical[data-variant="rail"] .clock-v__h,
+.clock--vertical[data-variant="rail"] .clock-v__m { padding-left: 0; }
+.clock--vertical[data-variant="rail"] .clock-v__side { flex-direction: column; align-items: center; gap: .1em; padding: .1em 0 .04em; }
+.clock--vertical[data-variant="rail"] .clock-v__rail {
+  position: relative;
+  display: block;
+  flex: 1;
+  width: max(3px, .045em);
+  border-radius: 99px;
+  overflow: hidden;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  box-shadow: 0 0 12px rgba(0, 0, 0, .35);
+}
+.clock-v__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  transform: scaleY(var(--sec, 0));
+  transform-origin: 50% 100%;
+  transition: transform .95s linear;
+}
+.clock-v__fill.is-reset { transition: none; }
+.clock--vertical[data-variant="rail"] .clock-v__s { font-size: .2em; letter-spacing: .06em; padding-left: 0; opacity: .7; }
+body.reduced-motion .clock-v__fill { transition: none; }

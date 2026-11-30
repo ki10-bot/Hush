@@ -46,7 +46,40 @@ export function initClock(getSettings = () => ({})) {
   const dateNode = $('#clockDate');
   if (!clock || !timeNode || !dateNode) return () => {};
 
+  // Vertical clock: built once, then only the digits change (so the seconds
+  // bar can glide).
+  let vertical = null;
+  const renderVertical = (hour, minute, seconds, variant) => {
+    if (!vertical || !timeNode.contains(vertical.h)) {
+      timeNode.replaceChildren();
+      const span = (cls, parent = timeNode) => {
+        const node = document.createElement('span');
+        node.className = cls;
+        parent.append(node);
+        return node;
+      };
+      const digits = span('clock-v__digits');
+      const h = span('clock-v__h', digits);
+      const m = span('clock-v__m', digits);
+      const side = span('clock-v__side');
+      const rail = span('clock-v__rail', side);
+      const fill = span('clock-v__fill', rail);
+      const s = span('clock-v__s', side);
+      vertical = { h, m, s, side, fill };
+    }
+    vertical.h.textContent = hour;
+    vertical.m.textContent = minute;
+    vertical.s.textContent = seconds;
+    vertical.side.hidden = !seconds;
+    const progress = seconds ? Number(seconds) / 59 : 0;
+    // Back to empty at a new minute without sweeping down.
+    vertical.fill.classList.toggle('is-reset', progress === 0);
+    vertical.fill.style.setProperty('--sec', progress.toFixed(4));
+    clock.dataset.variant = variant;
+  };
+
   const render = (main, seconds) => {
+    vertical = null;
     timeNode.replaceChildren();
     const mainNode = document.createElement('span');
     mainNode.className = 'clock__main';
@@ -75,7 +108,11 @@ export function initClock(getSettings = () => ({})) {
     const month = monthFmt.format(now).replace('.', '').toUpperCase();
     const main = `${value('hour')}:${value('minute')}`;
     const seconds = settings.showSeconds ? value('second') : '';
-    render(main, seconds);
+    const isVertical = settings.clockStyle === 'vertical';
+    clock.classList.toggle('clock--vertical', isVertical);
+    timeNode.classList.toggle('clock-v', isVertical);
+    if (isVertical) renderVertical(value('hour'), value('minute'), seconds, settings.clockVertical || 'stack');
+    else { delete clock.dataset.variant; render(main, seconds); }
     dateNode.textContent = `${weekday} · ${day} ${month} ${now.getFullYear()}`;
     clock.dateTime = now.toISOString();
   };
