@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 2.7.0
+# Browser acceptance · Hush 3.0.0
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -8,6 +8,8 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] A new tab fades in softly from black; the default wallpaper never flashes before the saved one.
 - [ ] With a custom image, wallpaper pack or video, the first visible frame is already the chosen wallpaper.
 - [ ] Dark, light and color wallpapers keep their selected index per theme; no `dark1.webp`, black fallback or zoom-pop appears.
+- [ ] **New wallpapers (3.0.0):** all 12 default wallpapers (dark, light, color × 4) show one product object with the HUSH logo on a fully black background – no photos, no frame, no visible crop edges.
+- [ ] **Smooth change (3.0.0):** when the wallpaper pack switches to the next picture (timer, theme change, pack chosen/removed), the new picture cross-fades in over about 1.4 s – no black frame, no hard cut, no flicker at the end. With "Animationen" off or reduced motion it switches instantly.
 - [ ] Parallax follows the pointer subtly without black edges; reduced motion and the Parallax switch override every transform.
 - [ ] The transparent HUSH wordmark sits in the Settings header with the tiny `2.1.3` version beside it; there is no black badge or eyebrow.
 
@@ -40,6 +42,8 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] Dragging one of several selected icons moves the whole group with the same offset; icons never land on the same slot. Arrow keys move the group, Delete removes it from the desktop, right-click offers "Symbole vom Desktop entfernen".
 
 ## Widgets and Backup
+
+- [ ] **Simple by default (3.0.0):** in the widget gallery the simple look comes first for every widget, and an added widget (gallery click, drag or the Widgets context menu) is simple unless the full card ("Gedanken & Ideen", "Zum Abhaken", "Plattenspieler" …) was chosen.
 
 - [ ] Settings → Widgets shows a horizontal, scrollable gallery of real mini widgets (music turntable, music simple, note, tasks, timer, calendar, world clock) instead of the dropdown and "add" button. Mouse wheel and the side arrows scroll it.
 - [ ] Dragging a mini widget out of the settings window drops it on the desktop where it is released; a plain click adds it at a free spot that covers no other widget, icon, the clock or the Dock. At 12 widgets the gallery greys out.
@@ -140,6 +144,10 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 
 ## Dock on websites
 
+- [ ] **No loader error (3.0.0):** on youtube.com (and any other site) the console shows no "Unsafe attempt to load URL chrome-extension://…" error; the dock is one bundled content script (`js/webdock/dock.js`) and requests no extension files. After reloading the extension, old tabs stay quiet too.
+- [ ] **New tab (3.0.0):** a click on a site in the web dock opens it in a new tab next to the current one (Ctrl/Cmd or middle click: in the background) – even if the site is already open somewhere.
+- [ ] **Explorer and Settings on the website (3.0.0):** Ablage/Finder, a folder, Einstellungen, Widgets and Spaces from the web dock open as a Hush window right over the page (page blurred behind). Bookmarks open in a new tab and close the window. The window closes with its X/traffic lights, minimise, Escape or a click next to it. Ctrl/Cmd-click still opens a Hush tab. Changes made there show up in Hush right away.
+
 - [ ] Every http(s) page shows the Hush Dock at the bottom with the same items, icons, colors, radius and blur as on the Hush screen.
 - [ ] Changing the Dock in Hush updates open websites without reloading them.
 - [ ] Reloading or updating the extension while websites are open: the dock disappears quietly from those tabs (it returns after a page reload). Clicking, hovering or switching to such a tab adds no "Extension context invalidated" or "Unsafe attempt to load URL" errors on chrome://extensions. Clear old entries there first, because Chrome keeps errors from earlier versions and shows them with outdated line numbers.
@@ -153,6 +161,8 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] **Nothing clicks through (2.6.5):** pressing a dock icon, the gaps between icons, the edge of the dock glass, the gear, its menu or anything in the player panel never also clicks, selects or focuses the website behind it (test on a site with a big button or a link right under the dock, and with keyboard shortcuts like YouTube's "k" while typing in the player's link field). A click on the dock while it is just fading out still belongs to the dock and keeps it open. Once the dock has hidden completely, the page under it is clickable again; the music overlay over websites stays fully click-through.
 
 ## Opening a site
+
+- [ ] **Always a new page (3.0.0):** clicking a Dock or desktop icon of a site that is already open in another tab (e.g. Discord) opens it again here / in a new tab – it never jumps to the existing tab.
 
 - [ ] Clicking a site in the dock, desktop, explorer or search immediately shows a frosted veil; the site icon glides from the click position to the centre with its name and a quiet shimmer line.
 - [ ] Fast pages never cut the animation off half-way: navigation only starts after the 240 ms intro, then the picture simply rests until the page replaces Hush.

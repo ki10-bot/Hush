@@ -215,6 +215,9 @@ export const api = {
 
   faviconUrl(url, size = 128) {
     if (!IS_EXTENSION || !chromeApi.runtime?.getURL) return null;
+    // Only Hush's own pages may use the browser's favicon cache. On a website
+    // (web dock) it would be a blocked request for an extension file.
+    if (globalThis.location?.protocol !== 'chrome-extension:') return null;
     const clean = safeUrl(url);
     if (!clean) return null;
     try {

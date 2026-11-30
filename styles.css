@@ -2567,7 +2567,8 @@ body.theme-color .dock-item__dot { background: #f4f4f7; }
 .windows-layer { inset: 0 !important; }
 .window.is-maximized { left: 0 !important; top: 0 !important; width: 100vw !important; height: 100vh !important; transform: none !important; border-radius: 0 !important; border: 0 !important; }
 .wallpaper.is-fading-out { opacity: 0 !important; }
-.wallpaper--next { transition: opacity .45s var(--ease), transform .45s var(--ease); }
+.wallpaper--next { z-index: 0; transition: opacity 1.4s cubic-bezier(.45, 0, .2, 1), transform .45s var(--ease); }
+.wallpaper--next.is-instant { transition: none !important; }
 
 .snap-preview {
   position: fixed;
@@ -4079,3 +4080,25 @@ body.reduced-motion .hush-widget.is-gliding, body.reduced-motion .widget-snap-gh
 .clock-v__fill.is-reset { transition: none; }
 .clock--vertical[data-variant="rail"] .clock-v__s { font-size: .2em; letter-spacing: .06em; padding-left: 0; opacity: .7; }
 body.reduced-motion .clock-v__fill { transition: none; }
+
+/* ------------------------------------------------------------------------
+   Hush windows on websites (3.0.0): newtab.html?embed=… inside a see-through
+   frame. Only the window itself is drawn; the page shows through (the web
+   dock blurs and dims it behind the frame).
+   ------------------------------------------------------------------------ */
+html.hush-embed, html.hush-embed body { background: transparent !important; overflow: hidden; }
+html.hush-embed .boot-veil,
+html.hush-embed .wallpaper,
+html.hush-embed .wallpaper-video,
+html.hush-embed .wallpaper-tint,
+html.hush-embed .wallpaper-vignette,
+html.hush-embed .ambient-canvas,
+html.hush-embed .music-canvas,
+html.hush-embed .clock-display,
+html.hush-embed .desktop-surface,
+html.hush-embed .widget-layer,
+html.hush-embed .dock-wrap,
+html.hush-embed .demo-badge,
+html.hush-embed .snap-preview { display: none !important; }
+/* No wallpaper to blur inside the frame: a little more body for the glass. */
+html.hush-embed .window, html.hush-embed .settings-window { --window-alpha: .72; box-shadow: 0 30px 90px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .1); }

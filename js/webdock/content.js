@@ -1,4 +1,4 @@
-// The Hush dock on every website. Loaded by js/webdock/loader.js.
+// The Hush dock on every website. Bundled into js/webdock/dock.js (see entry.js).
 //
 // It renders the snapshot Hush publishes (same items, same look) inside a
 // closed shadow root, styled by Hush's own stylesheet. The only addition is the
@@ -72,6 +72,11 @@ const OWN_CSS = `
 .hush-root.dock-autohide.dock-visible.dock-leaving .dock-wrap { opacity: 0 !important; }
 .hush-root.is-hidden .dock-wrap, .hush-root.is-hidden .hush-player { display: none !important; }
 .hush-root.is-fullscreen .dock-wrap { display: none !important; }
+.webdock-embed { position: fixed !important; inset: 0 !important; z-index: 60 !important; pointer-events: auto !important; background: rgba(0, 0, 0, .3); -webkit-backdrop-filter: blur(10px) saturate(1.1); backdrop-filter: blur(10px) saturate(1.1); opacity: 0; transition: opacity .22s ease; }
+.webdock-embed.is-open { opacity: 1; }
+.webdock-embed.is-leaving { opacity: 0; pointer-events: none !important; }
+.webdock-embed__frame { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; border: 0 !important; margin: 0 !important; padding: 0 !important; background: transparent !important; color-scheme: dark; display: block !important; }
+.hush-root.is-hidden .webdock-embed, .hush-root.is-fullscreen .webdock-embed { display: none !important; }
 .webdock-gear {
   position: absolute; top: 0; right: 4px; z-index: 3;
   width: 20px; height: 20px; padding: 0; display: grid; place-items: center;
@@ -100,7 +105,7 @@ const OWN_CSS = `
 
 async function loadStyles() {
   let text = '';
-  // Through the service worker, never as a direct file request (see loader.js).
+  // Through the service worker, never as a direct file request (see entry.js).
   const reply = await send({ type: 'hush:webdock-css' });
   if (shutDownDone) return;
   if (typeof reply?.css === 'string') text = scopeCss(reply.css);
@@ -544,6 +549,7 @@ function shutDown() {
   clearTimeout(exitTimer);
   try { if (storageListener) chromeApi.storage.onChanged.removeListener(storageListener); } catch {}
   try { panel?.close?.(); } catch {}
+  try { closeEmbed({ instant: true }); } catch {}
   try { overlay?.destroy(); } catch {}
   try { unmount(); } catch {}
 }
@@ -605,10 +611,93 @@ function activate(button, event) {
   const item = button._item;
   if (!item) return;
   if (item.app === 'player') { togglePlayer(); return; }
-  if (item.app) { send({ type: 'hush:open-app', app: item.app }); return; }
-  if (item.kind === 'folder') { send({ type: 'hush:open-app', app: 'finder' }); return; }
+  // Explorer and settings open right here on the website, in a Hush window
+  // over the page. Ctrl/Cmd or middle click still opens a Hush tab.
+  const tab = event.button === 1 || event.metaKey || event.ctrlKey;
+  if (item.app) {
+    if (tab || !openEmbed(item.app)) send({ type: 'hush:open-app', app: item.app });
+    return;
+  }
+  if (item.kind === 'folder') {
+    if (tab || !openEmbed('finder', item.folderId ? { folder: item.folderId } : {})) send({ type: 'hush:open-app', app: 'finder' });
+    return;
+  }
   const newTab = event.button === 1 || event.metaKey || event.ctrlKey;
   send({ type: 'hush:open-url', url: item.url, newTab });
+}
+
+// ---------------------------------------------------------------------------
+// Hush windows on websites: newtab.html?embed=<app> in a see-through frame.
+// ---------------------------------------------------------------------------
+
+const EMBED_APPS = new Set(['finder', 'settings', 'widgets', 'spaces']);
+const EMBED_READY_TIMEOUT_MS = 6000;
+let embed = null;
+
+function extensionOrigin() {
+  return ext(() => new URL(chromeApi.runtime.getURL('')).origin, '');
+}
+
+export function embedUrl(app, extra = {}) {
+  if (!EMBED_APPS.has(app)) return '';
+  const params = new URLSearchParams({ embed: app });
+  Object.entries(extra).forEach(([key, value]) => {
+    if (/^[a-z]+$/.test(key) && value) params.set(key, String(value).slice(0, 200));
+  });
+  return ext(() => chromeApi.runtime.getURL(`newtab.html?${params}`), '');
+}
+
+function openEmbed(app, extra = {}) {
+  if (!refs.root || shutDownDone) return false;
+  const url = embedUrl(app, extra);
+  if (!url) return false;
+  closeEmbed({ instant: true });
+  const layer = document.createElement('div');
+  layer.className = 'webdock-embed';
+  const frame = document.createElement('iframe');
+  frame.className = 'webdock-embed__frame';
+  frame.title = 'Hush';
+  frame.setAttribute('allowtransparency', 'true');
+  frame.allow = 'clipboard-read; clipboard-write; fullscreen';
+  frame.src = url;
+  layer.append(frame);
+  refs.root.prepend(layer);
+  const origin = extensionOrigin();
+  const onMessage = (event) => {
+    if (event.source !== frame.contentWindow || event.origin !== origin) return;
+    const type = event.data?.type;
+    if (type === 'hush-embed:ready') {
+      clearTimeout(embed?.timer);
+      layer.classList.add('is-open');
+    } else if (type === 'hush-embed:close') {
+      closeEmbed();
+    }
+  };
+  const onKey = (event) => { if (event.key === 'Escape' && !event.defaultPrevented) closeEmbed(); };
+  window.addEventListener('message', onMessage);
+  window.addEventListener('keydown', onKey, true);
+  // Page blocked the frame or the extension is gone: open a Hush tab instead.
+  const timer = setTimeout(() => {
+    if (embed?.layer !== layer || layer.classList.contains('is-open')) return;
+    closeEmbed({ instant: true });
+    send({ type: 'hush:open-app', app });
+  }, EMBED_READY_TIMEOUT_MS);
+  embed = { layer, frame, onMessage, onKey, timer };
+  setTimeout(() => { try { frame.focus(); } catch {} }, 60);
+  return true;
+}
+
+function closeEmbed({ instant = false } = {}) {
+  if (!embed) return;
+  const { layer, onMessage, onKey, timer } = embed;
+  embed = null;
+  clearTimeout(timer);
+  window.removeEventListener('message', onMessage);
+  window.removeEventListener('keydown', onKey, true);
+  if (instant || !layer.classList.contains('is-open')) { layer.remove(); return; }
+  layer.classList.remove('is-open');
+  layer.classList.add('is-leaving');
+  setTimeout(() => layer.remove(), 240);
 }
 
 function magnify(x) {

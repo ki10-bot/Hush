@@ -51,6 +51,19 @@ const CLOCK_STYLES = Object.freeze(['classic', 'iphone', 'vertical']);
 // rail = left-aligned, with a thin bar that fills up with the seconds.
 const CLOCK_VERTICAL_VARIANTS = Object.freeze(['stack', 'outline', 'rail']);
 
+// Hush windows on websites: the web dock shows newtab.html?embed=<app> in a
+// see-through frame over the page. Then only that window is shown – no
+// wallpaper, desktop, dock or clock – and closing it closes the frame.
+const EMBED_APPS = Object.freeze(['finder', 'settings', 'widgets', 'spaces']);
+const EMBED_APP = (() => {
+  try {
+    const app = new URLSearchParams(location.search).get('embed') || '';
+    return EMBED_APPS.includes(app) && window.top !== window ? app : '';
+  } catch {
+    return '';
+  }
+})();
+
 const DEFAULT_SETTINGS = {
   animations: true,
   magnify: false,
@@ -138,7 +151,7 @@ const CLOCK_SCALE_MAX = 4;
 const DOCK_STYLES = Object.freeze(['island', 'win10', 'win11']);
 const DOCK_ALIGNS = Object.freeze(['left', 'center', 'right']);
 const WALLPAPER_PACK_PREFIX = 'wallpaper-pack:';
-const WALLPAPER_PACK_FADE_MS = 450;
+const WALLPAPER_PACK_FADE_MS = 1400;
 const WALLPAPER_PACK_MAX_FILES = 200;
 const SHORTCUT_MODIFIER_ORDER = Object.freeze(['Ctrl', 'Alt', 'Shift', 'Meta']);
 const SHORTCUT_MODIFIER_ALIASES = Object.freeze({
@@ -374,7 +387,7 @@ const BUILTIN_ITEMS = {
   'app:player': { id: 'app:player', kind: 'app', app: 'player', title: 'Player' }
 };
 
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '3.0.0';
 const MAX_SPACES = 3;
 const DEFAULT_SPACE_ID = 'space-main';
 const SPACE_COLORS = Object.freeze(['#b7b7bc', '#8ea4d2', '#c7a6b8', '#a8c9b5', '#d2bd96']);
@@ -428,19 +441,21 @@ const widgetDefaultSize = (type, data) => {
   return WIDGET_DEFAULT_SIZES[type] || WIDGET_DEFAULT_SIZES.note;
 };
 // The widget gallery in the settings: every kind of widget, music in both looks.
+// New widgets use the simple look unless the full one is picked on purpose,
+// so the simple version comes first.
 const WIDGET_GALLERY = Object.freeze([
-  { type: 'music', mode: 'vinyl', label: 'Musik', hint: 'Plattenspieler' },
   { type: 'music', mode: 'simple', label: 'Musik', hint: 'Einfach' },
-  { type: 'note', label: 'Notiz', hint: 'Gedanken & Ideen' },
+  { type: 'music', mode: 'vinyl', label: 'Musik', hint: 'Plattenspieler' },
   { type: 'note', mode: 'simple', label: 'Notiz', hint: 'Einfach' },
-  { type: 'tasks', label: 'Aufgaben', hint: 'Zum Abhaken' },
+  { type: 'note', mode: 'full', label: 'Notiz', hint: 'Gedanken & Ideen' },
   { type: 'tasks', mode: 'simple', label: 'Aufgaben', hint: 'Einfach' },
-  { type: 'timer', label: 'Timer', hint: 'Fokus-Zeit' },
+  { type: 'tasks', mode: 'full', label: 'Aufgaben', hint: 'Zum Abhaken' },
   { type: 'timer', mode: 'simple', label: 'Timer', hint: 'Einfach' },
-  { type: 'calendar', label: 'Kalender', hint: 'Monatsansicht' },
+  { type: 'timer', mode: 'full', label: 'Timer', hint: 'Fokus-Zeit' },
   { type: 'calendar', mode: 'simple', label: 'Kalender', hint: 'Einfach' },
-  { type: 'worldclock', label: 'Weltuhr', hint: 'Zifferblatt' },
-  { type: 'worldclock', mode: 'simple', label: 'Weltuhr', hint: 'Digital' }
+  { type: 'calendar', mode: 'full', label: 'Kalender', hint: 'Monatsansicht' },
+  { type: 'worldclock', mode: 'simple', label: 'Weltuhr', hint: 'Digital' },
+  { type: 'worldclock', mode: 'full', label: 'Weltuhr', hint: 'Zifferblatt' }
 ]);
 const WIDGET_TIMEZONES = Object.freeze([
   'Europe/Paris', 'Europe/Berlin', 'Europe/Moscow', 'Europe/London', 'UTC',
@@ -776,7 +791,28 @@ function isWallpaperPackFile(file) {
   return /^image\//i.test(type) || /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(name);
 }
 
-function setWallpaperImage(src, animate = false) {
+// Loads and decodes an image before it is shown, so a cross-fade never starts
+// with an empty layer.
+function preloadWallpaper(src) {
+  return new Promise((resolve) => {
+    if (typeof Image !== 'function') { resolve(false); return; }
+    const img = new Image();
+    let done = false;
+    const end = (ok) => { if (!done) { done = true; resolve(ok); } };
+    img.onload = () => {
+      if (typeof img.decode === 'function') img.decode().then(() => end(true), () => end(true));
+      else end(true);
+    };
+    img.onerror = () => end(false);
+    setTimeout(() => end(false), 5000);
+    img.src = src;
+  });
+}
+
+// A real cross-fade: the old picture stays fully visible while the new one
+// fades in on top of it; then the new one takes the base layer's place
+// without a visible step.
+async function setWallpaperImage(src, animate = false) {
   const base = refs.wallpaper;
   const next = refs.wallpaperNext;
   if (!base || !next) return;
@@ -786,28 +822,42 @@ function setWallpaperImage(src, animate = false) {
   if (!resolved) return;
   currentWallpaperSrc = resolved;
   const image = `url("${resolved}")`;
-  document.documentElement.style.setProperty('--wallpaper-fallback', image);
   const finish = () => {
     if (token !== wallpaperFadeToken) return;
+    document.documentElement.style.setProperty('--wallpaper-fallback', image);
     base.style.backgroundImage = image;
     base.classList.remove('is-fading-out');
-    next.classList.remove('is-visible');
-    next.style.backgroundImage = image;
+    // Hide the top layer only once the base shows the same picture.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (token !== wallpaperFadeToken) return;
+      next.classList.add('is-instant');
+      next.classList.remove('is-visible');
+      void next.offsetWidth;
+      next.classList.remove('is-instant');
+    }));
   };
-  if (!animate || document.body.classList.contains('reduced-motion')) {
-    finish();
+  if (!animate || document.body.classList.contains('reduced-motion') || !motionAllowed()) {
+    next.classList.add('is-instant');
+    next.classList.remove('is-visible');
+    document.documentElement.style.setProperty('--wallpaper-fallback', image);
+    base.style.backgroundImage = image;
+    base.classList.remove('is-fading-out');
+    void next.offsetWidth;
+    next.classList.remove('is-instant');
     return;
   }
-  next.style.backgroundImage = image;
+  await preloadWallpaper(resolved);
+  if (token !== wallpaperFadeToken) return;
+  next.classList.add('is-instant');
   next.classList.remove('is-visible');
-  base.classList.remove('is-fading-out');
+  next.style.backgroundImage = image;
   void next.offsetWidth;
+  next.classList.remove('is-instant');
   requestAnimationFrame(() => {
     if (token !== wallpaperFadeToken) return;
-    base.classList.add('is-fading-out');
     next.classList.add('is-visible');
   });
-  wallpaperPackFadeTimer = setTimeout(finish, WALLPAPER_PACK_FADE_MS + 40);
+  wallpaperPackFadeTimer = setTimeout(finish, WALLPAPER_PACK_FADE_MS + 80);
 }
 
 function scheduleWallpaperPack() {
@@ -860,15 +910,18 @@ async function applyWallpaperPack(options = {}) {
     syncSettingsUI();
   }
   let src = '';
+  // The old picture is still on screen during the cross-fade: free it after.
+  const retire = (url) => {
+    if (!url) return;
+    setTimeout(() => { if (url !== wallpaperPackObjectUrl) URL.revokeObjectURL?.(url); }, WALLPAPER_PACK_FADE_MS + 1500);
+  };
   if (typeof source === 'string') {
-    if (wallpaperPackObjectUrl) {
-      URL.revokeObjectURL?.(wallpaperPackObjectUrl);
-      wallpaperPackObjectUrl = null;
-    }
+    retire(wallpaperPackObjectUrl);
+    wallpaperPackObjectUrl = null;
     src = source;
   } else if (source && globalThis.URL?.createObjectURL) {
     const nextUrl = URL.createObjectURL(source);
-    if (wallpaperPackObjectUrl && wallpaperPackObjectUrl !== nextUrl) URL.revokeObjectURL?.(wallpaperPackObjectUrl);
+    if (wallpaperPackObjectUrl && wallpaperPackObjectUrl !== nextUrl) retire(wallpaperPackObjectUrl);
     wallpaperPackObjectUrl = nextUrl;
     src = nextUrl;
   }
@@ -2063,24 +2116,6 @@ function isRunning(item) {
   });
 }
 
-function findTabForUrl(url) {
-  let target;
-  try { target = new URL(normalizeUrl(url)); } catch { return null; }
-  const candidates = [];
-  for (const tab of state.tabs) {
-    try {
-      const parsed = new URL(tab.url);
-      candidates.push({ tab, parsed });
-    } catch {  }
-  }
-  const exact = candidates.find(({ parsed }) => normalizeUrl(parsed.href) === normalizeUrl(target.href));
-  if (exact) return exact.tab;
-  const sameHost = candidates
-    .filter(({ parsed }) => parsed.hostname.replace(/^www\./, '') === target.hostname.replace(/^www\./, ''))
-    .sort((a, b) => (b.tab.lastAccessed || 0) - (a.tab.lastAccessed || 0));
-  return sameHost[0]?.tab || null;
-}
-
 function dockItemLabel(item) {
   if (item.app === 'finder') return 'Ablage · Lesezeichen';
   if (item.app === 'settings') return 'Darstellung · Einstellungen';
@@ -2370,7 +2405,8 @@ function openAppFromHash() {
   if (!match) return;
   history.replaceState(null, '', location.pathname + location.search);
   const app = match[1];
-  if (app === 'player') togglePlayer(true);
+  if (app === 'editor') openDisplayEditor();
+  else if (app === 'player') togglePlayer(true);
   else if (app === 'finder') openExplorer();
   else if (app === 'settings') toggleSettings(true);
   else if (app === 'widgets') openWidgetsSettings();
@@ -2445,6 +2481,7 @@ function bindPinRequests() {
 let webDockTimer = 0;
 
 function scheduleWebDockPublish() {
+  if (EMBED_APP) return; // the window on a website shows the dock, it doesn't define it
   clearTimeout(webDockTimer);
   webDockTimer = setTimeout(publishWebDockNow, 400);
 }
@@ -2452,7 +2489,7 @@ function scheduleWebDockPublish() {
 function webDockItem(item, source) {
   const base = { id: item.id, source, title: item.title || '' };
   if (item.app) return { ...base, kind: 'app', app: item.app };
-  if (item.kind === 'folder') return { ...base, kind: 'folder' };
+  if (item.kind === 'folder') return { ...base, kind: 'folder', folderId: String(item.folderId || '') };
   const withIcon = withFavicon(item);
   return { ...base, kind: 'link', url: item.url, favIconUrl: withIcon.favIconUrl || '' };
 }
@@ -2674,18 +2711,24 @@ async function openItem(item, options = {}) {
   if (!url) {
     return;
   }
+  if (EMBED_APP) {
+    // On a website: open the page in a new tab and close the Hush window.
+    let sent = false;
+    try {
+      const reply = await globalThis.chrome?.runtime?.sendMessage({ type: 'hush:open-url', url });
+      sent = !!reply?.ok;
+    } catch {}
+    if (!sent) await api.open(url, { ...options, newTab: true });
+    closeEmbed();
+    return;
+  }
   if (options.hushWindow) {
     openHushAppWindow({ ...item, url });
     return;
   }
 
-  if (!options.newTab && !options.background) {
-    const tab = findTabForUrl(url);
-    if (tab) {
-      const activated = await api.activateTab(tab.id, tab.windowId);
-      if (activated) return;
-    }
-  }
+  // Always a fresh page – an already open tab of the same site is left alone
+  // (no jumping to it).
 
   // Only a navigation of this very tab gets the transition; new or existing
   // tabs leave Hush untouched behind them.
@@ -5835,7 +5878,9 @@ function addWidget(type, options = {}) {
     return null;
   }
   const data = defaultWidgetData(type);
-  if (options.mode === 'simple') {
+  // Simple by default; 'full' (or 'vinyl' for music) asks for the full look.
+  const wantsFull = options.mode === 'full' || options.mode === 'vinyl';
+  if (!wantsFull) {
     if (type === 'music') data.mode = 'simple';
     else data.look = 'simple';
   }
@@ -6022,7 +6067,7 @@ function renderWidgetGallery(pane) {
     card.tabIndex = 0;
     card.dataset.galleryType = entry.type;
     if (entry.mode) card.dataset.galleryMode = entry.mode;
-    const name = `${t(entry.label)}${entry.type === 'music' || entry.mode === 'simple' ? ` – ${t(entry.hint)}` : ''}`;
+    const name = `${t(entry.label)}${entry.hint ? ` – ${t(entry.hint)}` : ''}`;
     card.setAttribute('aria-label', `${name}: ${t('auf den Desktop ziehen oder klicken')}`);
     card.title = card.getAttribute('aria-label');
     const stage = el('div', 'wg-stage');
@@ -7046,7 +7091,12 @@ function bindEvents() {
   });
   refs.customFontButton.addEventListener('click', () => refs.customFontInput.click());
   refs.customFontInput.addEventListener('change', (event) => handleCustomFontFile(event.target.files?.[0]));
-  refs.openDisplayEditor.addEventListener('click', openDisplayEditor);
+  refs.openDisplayEditor.addEventListener('click', () => {
+    if (!EMBED_APP) { openDisplayEditor(); return; }
+    // The editor arranges the Hush screen itself: open it in a Hush tab.
+    try { globalThis.chrome?.runtime?.sendMessage({ type: 'hush:open-app', app: 'editor' })?.catch?.(() => {}); } catch {}
+    closeEmbed();
+  });
   refs.closeDisplayEditor.addEventListener('click', closeDisplayEditor);
   refs.resetLayout.addEventListener('click', resetLayout);
   refs.setClockScale.addEventListener('input', (event) => {
@@ -7270,7 +7320,52 @@ function liftBootVeil() {
 
 setTimeout(liftBootVeil, BOOT_MAX_WAIT_MS + 1400);
 
+function embedVisible() {
+  const explorer = state.explorer.open && !state.explorer.minimized;
+  const settings = !!refs.settingsWindow && settingsWindowVisible() && !refs.settingsWindow.classList.contains('is-minimized');
+  const apps = $$('.window.hush-app-window', refs.windowsLayer).some((win) => !win.classList.contains('is-minimized') && !win.classList.contains('is-closing'));
+  return explorer || settings || apps;
+}
+
+let embedClosed = false;
+function closeEmbed() {
+  if (!EMBED_APP || embedClosed) return;
+  embedClosed = true;
+  try { window.parent.postMessage({ type: 'hush-embed:close' }, '*'); } catch {}
+}
+
+function openEmbeddedApp() {
+  const params = new URLSearchParams(location.search);
+  const folder = params.get('folder');
+  if (EMBED_APP === 'finder') openExplorer(folder ? { type: 'folder', id: folder } : null);
+  else if (EMBED_APP === 'widgets') openWidgetsSettings();
+  else if (EMBED_APP === 'spaces') openSpacesSettings();
+  else toggleSettings(true);
+  // Minimising has nowhere to go on a website: it closes, like the X.
+  const watch = setInterval(() => {
+    if (embedVisible()) return;
+    clearInterval(watch);
+    setTimeout(closeEmbed, 260); // let the closing animation finish
+  }, 200);
+  // A click next to the window closes it.
+  document.addEventListener('pointerdown', (event) => {
+    if (event.target.closest?.('.window, .settings-window, .context-menu, .spotlight-overlay, .rename-dialog, .hush-player, .display-editor')) return;
+    closeExplorer();
+    toggleSettings(false);
+    setTimeout(closeEmbed, 260);
+  }, true);
+  requestAnimationFrame(() => {
+    try { window.parent.postMessage({ type: 'hush-embed:ready' }, '*'); } catch {}
+  });
+}
+
 async function init() {
+  if (EMBED_APP) {
+    document.documentElement.classList.add('hush-embed');
+    document.documentElement.dataset.embed = EMBED_APP;
+    document.getElementById('musicCanvas')?.remove();
+    document.getElementById('bootVeil')?.remove();
+  }
   cacheRefs();
   if (refs.displayEditorStage && refs.displayEditorStage.parentElement !== document.body) {
     document.body.append(refs.displayEditorStage);
@@ -7287,11 +7382,15 @@ async function init() {
   applyLayout();
   applyFont();
   const stopClock = initClock(() => state.settings);
-  initGlassClock();
-  ambient = initAmbient(state.settings);
+  if (!EMBED_APP) {
+    initGlassClock();
+    ambient = initAmbient(state.settings);
+  }
   syncSettingsUI();
-  const videoReady = applyWallpaperVideo().then(waitForVideoFrame);
-  const wallpaperReady = applyWallpaperPack({ animate: false, advanceOnReload: true })
+  // A window on a website never changes the wallpaper (no "next picture on
+  // reload") and doesn't load it at all.
+  const videoReady = EMBED_APP ? Promise.resolve() : applyWallpaperVideo().then(waitForVideoFrame);
+  const wallpaperReady = EMBED_APP ? Promise.resolve() : applyWallpaperPack({ animate: false, advanceOnReload: true })
     .then(() => preloadImage(currentWallpaperSrc));
   const bootDeadline = performance.now() + BOOT_MAX_WAIT_MS;
 
@@ -7301,10 +7400,13 @@ async function init() {
   bindEvents();
   bindPlayerSettings();
   bindLaunchOverlay();
-  bindPinRequests();
+  if (!EMBED_APP) bindPinRequests();
   renderWidgets();
-  openAppFromHash();
-  window.addEventListener('hashchange', openAppFromHash);
+  if (EMBED_APP) openEmbeddedApp();
+  else {
+    openAppFromHash();
+    window.addEventListener('hashchange', openAppFromHash);
+  }
   await waitFor(Promise.all([wallpaperReady, videoReady]), Math.max(0, bootDeadline - performance.now()));
   liftBootVeil();
 

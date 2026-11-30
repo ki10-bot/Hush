@@ -12,7 +12,7 @@ const WEB_DOCK_SNAPSHOT_KEY = 'hush-webdock:snapshot';
 const REFERER_RULE_ID = 4101;
 const REFERER_VALUE = 'https://ki10-bot.github.io/';
 const DEFAULT_CONFIG = Object.freeze({ url: '', loop: false, volume: 70, position: 0, tempo: {}, meta: null, autoTempo: true, palettes: {} });
-const HUSH_APPS = new Set(['finder', 'settings', 'widgets', 'spaces', 'player']);
+const HUSH_APPS = new Set(['finder', 'settings', 'widgets', 'spaces', 'player', 'editor']);
 
 // ---------------------------------------------------------------------------
 // Toolbar button
@@ -504,25 +504,21 @@ function webUrl(raw) {
   }
 }
 
-async function openUrlFromDock(raw, sender, newTab) {
+// A dock click on a website always opens the page in a new tab right next to
+// the current one – it never jumps to a tab of the same site that is already
+// open, and never replaces the page you are on. Middle-/Ctrl-click opens it
+// in the background.
+async function openUrlFromDock(raw, sender, background) {
   const url = webUrl(raw);
   if (!url) return { ok: false };
   const senderTab = sender.tab;
-  if (newTab || !senderTab) {
-    await chrome.tabs.create({ url, index: senderTab ? senderTab.index + 1 : undefined, openerTabId: senderTab?.id });
-    return { ok: true };
-  }
-  const target = hostKey(url);
-  const tabs = await chrome.tabs.query({});
-  const existing = tabs
-    .filter((tab) => tab.id !== senderTab.id && hostKey(tab.url || '') === target)
-    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
-  if (existing) {
-    await chrome.tabs.update(existing.id, { active: true });
-    if (existing.windowId != null) await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
-    return { ok: true };
-  }
-  await chrome.tabs.update(senderTab.id, { url });
+  await chrome.tabs.create({
+    url,
+    active: !background,
+    index: senderTab ? senderTab.index + 1 : undefined,
+    openerTabId: senderTab?.id,
+    windowId: senderTab?.windowId
+  });
   return { ok: true };
 }
 
