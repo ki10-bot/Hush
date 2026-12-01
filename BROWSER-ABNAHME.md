@@ -1,4 +1,4 @@
-# Browser acceptance · Hush 3.0.0
+# Browser acceptance · Hush 3.0.1
 
 This checklist is for a real Chromium browser. jsdom, static audits and HTTP previews do not replace it.
 
@@ -8,7 +8,7 @@ This checklist is for a real Chromium browser. jsdom, static audits and HTTP pre
 - [ ] A new tab fades in softly from black; the default wallpaper never flashes before the saved one.
 - [ ] With a custom image, wallpaper pack or video, the first visible frame is already the chosen wallpaper.
 - [ ] Dark, light and color wallpapers keep their selected index per theme; no `dark1.webp`, black fallback or zoom-pop appears.
-- [ ] **New wallpapers (3.0.0):** all 12 default wallpapers (dark, light, color × 4) show one product object with the HUSH logo on a fully black background – no photos, no frame, no visible crop edges.
+- [ ] **New wallpapers (3.0.0):** all 12 default wallpapers (dark, light, color × 4) show one product object with the HUSH logo on a fully black background – no photos, no frame, no visible crop edges. 3.0.1: cassette, CPU chip, mouse, floppy disk, handheld and keyboard switch replace the card, earbuds case and pebble speaker.
 - [ ] **Smooth change (3.0.0):** when the wallpaper pack switches to the next picture (timer, theme change, pack chosen/removed), the new picture cross-fades in over about 1.4 s – no black frame, no hard cut, no flicker at the end. With "Animationen" off or reduced motion it switches instantly.
 - [ ] Parallax follows the pointer subtly without black edges; reduced motion and the Parallax switch override every transform.
 - [ ] The transparent HUSH wordmark sits in the Settings header with the tiny `2.1.3` version beside it; there is no black badge or eyebrow.
